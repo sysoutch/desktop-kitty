@@ -73,7 +73,8 @@ const CHASE_REACH_TIME = [0.8, 1.8];
 const CHASE_REACH_REST = [0.9, 2.4]; // pause before it reaches again
 // Out of jumping range (no ledge under it): climb the screen surface after it.
 const CHASE_CLIMB_ABOVE = 240;   // cursor this far above the perch
-const CHASE_CLIMB_START_X = 140; // ...and roughly overhead
+const CHASE_CLIMB_START_X = CHASE_POUNCE_DIST + 20; // ...and roughly overhead (must cover the
+                                 // pounce range, or it stands there leaping up forever)
 const CHASE_CLIMB_SPEED = 125;
 const CHASE_CLIMB_TOP = 75;      // feet stay this far below the monitor's work-area top
 const CHASE_CLIMB_HEAD = 70 + CHASE_HEAD_CLEAR; // climbs until the cursor is this far above its feet

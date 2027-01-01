@@ -6,6 +6,15 @@ window sides, screen edges and the screen itself, hop between windows, play with
 chase your cursor, scratch the screen, and need feeding. You can have several cats; they play
 together and have kittens.
 
+<p align="center">
+  <img src="docs/media/family.gif" alt="Two cats wrestle in a dust cloud and groom each other while their kitten jumps down from a window" width="760">
+</p>
+
+<p align="center">
+  <img src="docs/media/climb.gif" alt="A cat walks over, climbs up the screen and leaps onto a window" width="400">
+  <img src="docs/media/chase.gif" alt="A cat chasing the mouse cursor, pawing at it, climbing after it and sliding down with claw marks" width="400">
+</p>
+
 ## Requirements
 - Windows (uses the Win32 API for windows, tabs and the cursor).
 - Node.js 18+.
@@ -30,10 +39,19 @@ npm start
   Mischief level, Clean up the scratches, Adopt another cat, Send this cat away, Quit.
 
 ## Behavior
+
+<p align="center">
+  <img src="docs/media/moods.png" alt="Reactions to the cursor: happy, curious, sad and annoyed" width="760">
+</p>
+
 - **Goals, not random moves.** Each cat picks a goal (explore a window, patrol, nap, scratch,
   watch, climb an edge, mischief, beg for food, play with another cat, a kitten following its
   parent) and works towards it: e.g. walk under a window, climb the screen until high enough,
   then leap onto a window that isn't maximized.
+<p align="center">
+  <img src="docs/media/feeding.gif" alt="A hungry, angry cat asks for food and eats; its friend gets water and joins at the bowls" width="640">
+</p>
+
 - **Food and water** drain over a few hours (slower while the app is closed). Hungry or
   thirsty cats ask with a thought bubble, get angry, hiss, scratch more and play with your
   tabs more often. Bowls are shared; one cat eats from a bowl at a time.
@@ -51,6 +69,11 @@ npm start
   dust cloud, and groom each other. Enough play builds a bond, and two well-fed grown-ups
   then get a kitten (mixed coat, max 3 kittens, some time between litters). Kittens are small,
   follow a parent, and grow up over about an hour. The whole household is saved.
+
+<p align="center">
+  <img src="docs/media/coats.png" alt="The five coats: ginger, grey, black, cream and brown, plus a kitten" width="760">
+</p>
+
 - The cats don't follow your focused window around; they go where their goals take them.
 
 ## How it works
@@ -68,3 +91,6 @@ npm start
 - Tuning values are named constants at the top of each renderer file.
 - `setBackgroundThrottling(false)` is required, or Chromium pauses the animation loop of the
   hidden-looking transparent window.
+
+## License
+[MIT](LICENSE)

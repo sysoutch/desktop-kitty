@@ -12,7 +12,9 @@ const KITTEN_FED_ENOUGH = 0.4;      // both parents' food and water above this
 const KITTEN_GROW_HOURS = 1;        // kitten to grown-up
 const KITTEN_SCALE = 0.55;
 const HOUSEHOLD_SAVE_EVERY = 30;    // s
+const BOWL_PAIR_GAP = 160;          // px between the food and the water bowl
 const FIGHT_CLOUD_TIME = 2.6;       // s
+const CLOUD_POP_APART = 34;         // px from the cloud's middle
 
 class Pantry {
   constructor() { this.bowls = []; this.t = 0; }
@@ -29,8 +31,13 @@ class Pantry {
     const other = this.bowls.find((b) => b.kind !== kind);
     const range = cat.map.floorRange(cat.x);
     let x = clamp(cat.x + cat.facing * BOWL_GAP, range.x0 + 40, range.x1 - 40);
-    // The two bowls stand side by side, not on top of each other.
-    if (other && Math.abs(other.x - x) < 44) x = other.x + (x >= other.x ? 1 : -1) * 44;
+    // The two bowls stand far enough apart for two cats to eat at once without
+    // standing on top of each other.
+    if (other && Math.abs(other.x - x) < BOWL_PAIR_GAP) {
+      let side = x >= other.x ? 1 : -1;
+      if (other.x + side * BOWL_PAIR_GAP > range.x1 - 30 || other.x + side * BOWL_PAIR_GAP < range.x0 + 30) side = -side;
+      x = other.x + side * BOWL_PAIR_GAP;
+    }
     x = clamp(x, range.x0 + 30, range.x1 - 30);
     const ground = cat.floorGround(x);
     this.bowls.push({ kind, x, y: ground.y, ground, amount: 1, emptyFor: 0, born: this.t, eater: null });
@@ -181,7 +188,13 @@ class Household {
     for (const c of this.clouds) {
       c.t += dt;
       if (c.t >= FIGHT_CLOUD_TIME) {
-        for (const cat of c.cats) { cat.hidden = false; cat.spawnAt('dust', cat.x, cat.y); }
+        // Pop out of the cloud on either side of it, not on top of each other.
+        c.cats.forEach((cat, i) => {
+          const g = cat.ground;
+          cat.x = clamp(c.x + (i ? 1 : -1) * CLOUD_POP_APART * cat.scale, g.x0 + 16, g.x1 - 16);
+          cat.hidden = false;
+          cat.spawnAt('dust', cat.x, cat.y);
+        });
         c.resolve();
       }
     }

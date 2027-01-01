@@ -34,6 +34,7 @@ const KITTEN_GOALS = { explore: 0.8, patrol: 1, nap: 1, scratch: 0.3, watch: 1.2
 const PARTNER_WAIT = 8;            // s to wait near a busy playmate before giving up
 const TAG_ROUNDS = [2, 4];
 const GROOM_HEARTS = [3, 5];
+const GROOM_GAP = 52;              // px between two grooming cats (nose to nose)
 
 const GOAL_LABELS = {
   explore: 'exploring another window',
@@ -311,7 +312,7 @@ class Brain {
     const side = a.x < b.x ? 1 : -1;
     await a.walkTo(b.x - side * 24, 200);
     await this.household.fightCloud(a, b);
-    a.facing = side; b.facing = -side;
+    a.facing = a.x < b.x ? 1 : -1; b.facing = -a.facing; // face each other after popping out
     (Math.random() < 0.5 ? a : b).dizzyTime = DIZZY_TIME;
     await Promise.all([a.sitFor(rand(1.5, 3)), b.sitFor(rand(1.5, 3))]);
   }
@@ -319,7 +320,7 @@ class Brain {
   // Groom: sit close, face each other, hearts.
   async groom(a, b) {
     const side = a.x < b.x ? 1 : -1;
-    await a.walkTo(b.x - side * 36, 90);
+    await a.walkTo(b.x - side * GROOM_GAP * (a.scale + b.scale) / 2, 90);
     a.facing = side; b.facing = -side;
     const n = Math.floor(rand(...GROOM_HEARTS));
     for (let i = 0; i < n; i++) {

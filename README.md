@@ -15,15 +15,27 @@ together and have kittens.
   <img src="docs/media/chase.gif" alt="A cat chasing the mouse cursor, pawing at it, climbing after it and sliding down with claw marks" width="400">
 </p>
 
-## Requirements
-- Windows (uses the Win32 API for windows, tabs and the cursor).
-- Node.js 18+.
+## Download
+Get the latest **Desktop-Kitty-Setup** (installer) or **Desktop-Kitty-Portable** (no install) exe
+from [Releases](https://github.com/sysoutch/desktop-kitty/releases). Windows 10/11, x64. The exes
+aren't code signed, so SmartScreen may warn the first time: *More info* > *Run anyway*.
 
-## Run it
+## Run from source
+Needs Windows and Node.js 18+.
 ```
 npm install
 npm start
 ```
+`npm run dist` builds the installer and portable exe into `dist/`.
+
+## Releasing
+Bump `version` in `package.json`, commit, then tag and push it:
+```
+git tag v0.2.0
+git push origin v0.2.0
+```
+The *Release* workflow builds both exes on GitHub and publishes the release. Running the
+workflow by hand (Actions > Release > Run workflow) only builds them, as a run artifact.
 
 ## Controls
 - **Tray icon** (the cat head; on Windows 11 it may start in the **^** overflow area, drag it

@@ -4,6 +4,10 @@ const tracker = require('./windowTracker');
 const tabScanner = require('./tabs/tabScanner');
 const settings = require('./settings');
 
+// Same data folder for `npm start` and the installed app (the packaged build would use
+// its product name, "Desktop Kitty", and start without your cats).
+app.setPath('userData', path.join(app.getPath('appData'), 'desktop-kitty'));
+
 let win = null;
 let overlayBounds = null;
 let trackerTimer = null;

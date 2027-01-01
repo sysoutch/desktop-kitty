@@ -18,7 +18,9 @@ let stopped = false;
 function start() {
   if (process.platform !== 'win32' || child) return;
   stopped = false;
-  const script = path.join(__dirname, 'tabHelper.ps1');
+  // In a packaged build the script is unpacked next to app.asar (PowerShell can't read
+  // files inside the asar archive).
+  const script = path.join(__dirname, 'tabHelper.ps1').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
   child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],

@@ -1,17 +1,75 @@
 {
   "name": "desktop-kitty",
   "version": "0.1.0",
-  "description": "A desktop pet cat that perches on your windows",
+  "description": "Procedural desktop pet cats for Windows: they climb, chase your cursor, play with tabs, need feeding and have kittens",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "icons": "python tools/make-icons.py",
+    "dist": "electron-builder --win --publish never"
   },
   "author": "RainerWahnsinn",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^33.0.0"
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
   },
   "dependencies": {
     "koffi": "^2.9.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sysoutch/desktop-kitty.git"
+  },
+  "build": {
+    "appId": "ch.sysout.desktopkitty",
+    "productName": "Desktop Kitty",
+    "files": [
+      "main.js",
+      "preload.js",
+      "settings.js",
+      "windowTracker.js",
+      "renderer/**",
+      "tabs/**",
+      "assets/**",
+      "!renderer/preview.html",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "tabs/tabHelper.ps1",
+      "node_modules/koffi/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Desktop Kitty",
+      "artifactName": "Desktop-Kitty-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Desktop-Kitty-Portable-${version}.${ext}"
+    }
   }
 }

@@ -5,3 +5,4 @@ catpreview.png
 catcrop.png
 # local Taskitty link (machine-specific path)
 taskitty.json
+dist/

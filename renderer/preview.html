@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Kitty poses</title>
+  <style>
+    html, body { margin: 0; background: #3b3f4a; font: 14px system-ui, sans-serif; color: #e8e8ea; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <script src="util.js"></script>
+  <script src="screenMap.js"></script>
+  <script src="perchWorld.js"></script>
+  <script src="cat.js"></script>
+  <script src="catArt.js"></script>
+  <script>
+    // Dev aid: every pose, animated, large. ?scale=2 changes the size; ?freeze stops time.
+    const params = new URLSearchParams(location.search);
+    const SCALE = parseFloat(params.get('scale') || '2');
+    const FREEZE = params.has('freeze');
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const CELL_W = 120 * SCALE, CELL_H = 150 * SCALE;
+    const LEDGE = '#6c7486', WINDOW = '#2a2e37', TAB = '#4a5162', TAB_ON = '#5d6680';
+
+    // Each cell: label, setup(cat, cell) -> optional scenery drawer.
+    const cells = [
+      ['idle', (c) => {}],
+      ['walk', (c) => { c.state = 'walk'; }],
+      ['sit', (c) => { c.state = 'sit'; }],
+      ['sleep', (c) => { c.state = 'sleep'; }],
+      ['held', (c) => { c.state = 'drag'; }],
+      ['yell', (c) => { c.state = 'yell'; c.yellTime = 0.15; }],
+      ['happy', (c) => { c.smugTime = 99; }],
+      ['climb up, left wall', (c, cell) => climb(c, cell, -1, -1)],
+      ['climb down, left wall', (c, cell) => climb(c, cell, -1, 1)],
+      ['climb up, right wall', (c, cell) => climb(c, cell, 1, -1)],
+      ['climb pause', (c, cell) => climb(c, cell, -1, 0)],
+      ['window side (outside)', (c, cell) => climb(c, cell, 1, -1, true)],
+      ['swat tab (stand)', (c, cell) => tabPose(c, cell, 'swat')],
+      ['dangle paw at tab', (c, cell) => tabPose(c, cell, 'dangle')],
+      ['swat, hard (close)', (c, cell) => tabPose(c, cell, 'swat', true)],
+      ['screen climb: up', (c, cell) => backClimb(c, cell, 0, -45, 0)],
+      ['screen climb: right', (c, cell) => backClimb(c, cell, 45, -10, 0)],
+      ['screen climb: look back', (c, cell) => backClimb(c, cell, 0, 0, 0.9)],
+      ['chase: reach, one paw', (c, cell) => reachUp(c, cell, 1, 30, -95)],
+      ['chase: reach, both paws', (c, cell) => reachUp(c, cell, 2, 18, -110)],
+      ['chase: reach forward', (c, cell) => reachUp(c, cell, 2, 60, -55)],
+      ['wall: swipe at cursor', (c, cell) => wallSwipe(c, cell, 50, -70)],
+      ['scratch the screen', (c, cell) => {
+        c.state = 'scratch';
+        c.scratching = { vx: 0, vy: 1, pause: 0, look: 0, reachAim: null, stepAmp: 10, hindStill: true };
+        return () => { if (!FREEZE) c.climbPhase += 0.17; };
+      }],
+    ];
+
+    // A fake cursor (dot) at (cx, cy) local units from the feet; the cat paws at it.
+    function cursorDot(c, cx, cy) {
+      c.cursor = { x: c.x + cx * SCALE, y: c.y + cy * SCALE };
+      return () => {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(c.cursor.x, c.cursor.y, 3 * SCALE, 0, Math.PI * 2);
+        ctx.fill();
+      };
+    }
+
+    function reachUp(c, cell, paws, cx, cy) {
+      c.state = 'chase';
+      c.chase = { t: 0, dur: Infinity, wiggle: 0, hopCooldown: 0, reach: { t: FREEZE ? 0.5 : 0, dur: Infinity, paws } };
+      const dot = cursorDot(c, cx, cy);
+      return () => { if (!FREEZE) c.chase.reach.t += 1 / 60; dot(); };
+    }
+
+    function wallSwipe(c, cell, cx, cy) {
+      backClimb(c, cell, 0, 0, 0.8);
+      c.wall.reachAim = { x: cx, y: cy };
+      const dot = cursorDot(c, cx, cy);
+      return () => dot();
+    }
+
+    function backClimb(c, cell, vx, vy, look) {
+      c.state = 'wallClimb';
+      c.wall = { vx, vy, pause: vx || vy ? 0 : 1, look, d: null };
+      return () => { if (!FREEZE && (vx || vy)) c.climbPhase += 0.16; };
+    }
+
+    function climb(c, cell, wallSide, dir, windowSide) {
+      c.state = 'climb';
+      c.climb = { kind: windowSide ? 'window' : 'screen', wallSide, x: c.x, dir: dir || 1, pause: dir === 0 ? 1 : 0, enter: null };
+      c.y = cell.y + CELL_H * 0.78;
+      return () => {
+        // The wall the cat clings to.
+        ctx.fillStyle = windowSide ? WINDOW : LEDGE;
+        if (windowSide) ctx.fillRect(c.x, cell.y + 10, CELL_W * 0.45, CELL_H - 30);
+        else ctx.fillRect(c.x + (wallSide < 0 ? -6 : 0), cell.y + 10, 6, CELL_H - 30);
+        if (dir !== 0 && !FREEZE) c.climbPhase += 0.16 * (dir < 0 ? 0.75 : 1);
+      };
+    }
+
+    function tabPose(c, cell, pose, hard) {
+      // A fake window: ledge (top edge) + a tab strip below it.
+      const ledgeY = cell.y + CELL_H * 0.42;
+      const tabTop = pose === 'dangle' ? ledgeY + 22 * SCALE : ledgeY - 28 * SCALE;
+      const tab = { x: c.x + (pose === 'dangle' ? 0 : 30) * SCALE, y: tabTop, w: 46 * SCALE, h: 18 * SCALE };
+      c.y = ledgeY;
+      c.ground = { y: ledgeY, x0: cell.x, x1: cell.x + CELL_W, bottom: cell.y + CELL_H, id: 'w', rect: null };
+      const target = { x: tab.x + tab.w / 2, y: tab.y + tab.h / 2 };
+      const reach = (pose === 'dangle' ? 14 : 42) * SCALE;
+      c.x = target.x - reach;
+      c.facing = 1;
+      c.tab = { plan: { pose, perchY: ledgeY, facing: 1, standX: c.x, target }, bat: null };
+      c.state = 'tabBat';
+      c.paw = c.pawRest();
+      let t = 0;
+      return () => {
+        ctx.fillStyle = WINDOW;
+        ctx.fillRect(cell.x + 8, ledgeY, CELL_W - 16, CELL_H * 0.5);
+        ctx.fillStyle = LEDGE;
+        ctx.fillRect(cell.x + 8, ledgeY, CELL_W - 16, 3);
+        ctx.fillStyle = TAB;
+        ctx.fillRect(tab.x - tab.w - 4, tab.y, tab.w, tab.h);
+        ctx.fillStyle = TAB_ON;
+        ctx.fillRect(tab.x, tab.y, tab.w, tab.h);
+        if (!FREEZE) t = (t + 1 / 60) % (hard ? 0.9 : 0.6);
+        const dur = hard ? 0.55 : 0.36;
+        const p = FREEZE ? 0.58 : Math.min(t / dur, 1);
+        c.paw = c.batPaw(p, c.pawRest(), hard);
+      };
+    }
+
+    // ?only=text shows just the poses whose label contains it (e.g. ?only=chase).
+    const ONLY = params.get('only');
+    if (ONLY) cells.splice(0, cells.length, ...cells.filter(([label]) => label.includes(ONLY)));
+    const cols = Math.max(1, Math.floor(window.innerWidth / CELL_W));
+    const rows = Math.ceil(cells.length / cols);
+    canvas.width = cols * CELL_W;
+    canvas.height = rows * CELL_H;
+
+    const cats = cells.map(([label, setup], i) => {
+      const cell = { x: (i % cols) * CELL_W, y: Math.floor(i / cols) * CELL_H };
+      const c = new Cat();
+      c.scale = SCALE;
+      c.x = cell.x + CELL_W * 0.5;
+      c.y = cell.y + CELL_H * 0.72;
+      c.facing = 1;
+      c.ground = { y: c.y, x0: cell.x, x1: cell.x + CELL_W, bottom: c.y, id: 't', rect: null };
+      c.t = 1.3; c.tailPhase = 1; c.breathePhase = 0.6; c.walkPhase = 1.2; c.climbPhase = 1.2;
+      const scenery = setup(c, cell) || null;
+      return { c, label, cell, scenery, state: c.state };
+    });
+
+    function frame() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const k of cats) {
+        const { c, cell } = k;
+        if (k.scenery) k.scenery();
+        if (!FREEZE) {
+          c.t += 1 / 60; c.tailPhase += 0.04; c.breathePhase += 0.037;
+          if (k.state === 'walk') c.walkPhase += 0.16;
+        }
+        c.state = k.state;
+        c.draw(ctx);
+        ctx.fillStyle = '#e8e8ea';
+        ctx.textAlign = 'center';
+        ctx.fillText(k.label, cell.x + CELL_W / 2, cell.y + CELL_H - 8);
+      }
+      requestAnimationFrame(frame);
+    }
+    frame();
+  </script>
+</body>
+</html>

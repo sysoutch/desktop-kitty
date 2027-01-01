@@ -1,0 +1,7 @@
+node_modules/
+*.log
+screenshot.png
+catpreview.png
+catcrop.png
+# local Taskitty link (machine-specific path)
+taskitty.json

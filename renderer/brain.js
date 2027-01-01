@@ -1,0 +1,472 @@
+// brain.js — what the cat wants to do next. Instead of rolling dice every few seconds,
+// it picks a goal (explore that window up there, find a nap spot, patrol its ledge,
+// sharpen its claws, hunt some tabs, beg for food...), works toward it step by step
+// (walk, hop, or climb the screen until it is level with a window and leap across),
+// with small detours on the way, finishes it, rests a moment and picks the next one.
+// Food, a cursor chase, being picked up etc. interrupt a goal; the brain then simply
+// starts over with a new one.
+
+const GOAL_REST = [1.5, 5];        // s of calm between goals
+const GOAL_RETRY = [2, 4];         // after an interrupted goal
+const HOP_UP_MAX = 210;            // px it can jump up onto a ledge
+const HOP_SIDE_MAX = 520;          // ...and across
+const CLIMB_BESIDE_GAP = 55;       // climbs this far beside a window before leaping over
+const DETOUR_CHANCE = 0.3;         // per leg of a trip: stop to look around, scratch, ...
+const ENERGY_HOURS = 0.6;          // awake this long: wants a nap
+const MISCHIEF_COOLDOWN = [40, 90];
+const ANGRY_MISCHIEF_COOLDOWN = [10, 22];
+
+// Base weights; goalWeights() adjusts them for mood, needs and what is possible.
+const GOALS = {
+  explore: 3,      // go to another window (often one it has to climb to)
+  patrol: 1.6,     // walk its ledge end to end, peek over the edges
+  nap: 0.6,        // find a spot and sleep (much more when tired)
+  scratch: 0.7,    // sharpen its claws on the screen
+  watch: 1,        // sit and watch the cursor
+  mischief: 1.4,   // go play with tabs / window buttons (if allowed)
+  climbEdge: 0.5,  // climb a screen edge or window side for fun
+  beg: 0,          // hungry or thirsty and no bowl: follow you around and meow
+  play: 0,         // play with another cat (only with company)
+  follow: 0,       // kittens: stay close to a parent
+};
+const PLAY_WITH_COMPANY = 2.4;
+const KITTEN_GOALS = { explore: 0.8, patrol: 1, nap: 1, scratch: 0.3, watch: 1.2, climbEdge: 0.2, play: 3, follow: 3, mischief: 0 };
+const PARTNER_WAIT = 8;            // s to wait near a busy playmate before giving up
+const TAG_ROUNDS = [2, 4];
+const GROOM_HEARTS = [3, 5];
+
+const GOAL_LABELS = {
+  explore: 'exploring another window',
+  patrol: 'patrolling its ledge',
+  nap: 'looking for a nap spot',
+  scratch: 'sharpening its claws',
+  watch: 'watching your cursor',
+  mischief: 'up to mischief',
+  climbEdge: 'climbing for fun',
+  beg: 'begging for food',
+  play: 'playing with a friend',
+  follow: 'following a parent',
+};
+
+function pickOne(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+class Brain {
+  constructor(cat, { world, map, mischief, needs, household }) {
+    this.cat = cat;
+    this.household = household || null;
+    this.heldBy = null;        // another cat's brain is playing with this cat
+    this.world = world;
+    this.map = map;
+    this.mischief = mischief;
+    this.needs = needs;
+    this.goal = null;          // name of the running goal
+    this.rest = rand(...GOAL_REST);
+    this.energy = 1;
+    this.lastGoal = null;
+    this.mischiefIn = rand(...MISCHIEF_COOLDOWN) * 0.5;
+    this.onGoal = null;        // callback(label) when the goal changes (menu status)
+    cat.brain = this;
+    mischief.brainDriven = true; // its auto-play now comes from the "mischief" goal
+  }
+
+  get label() {
+    if (this.heldBy) return 'playing with a friend';
+    return this.goal ? GOAL_LABELS[this.goal] : 'taking a break';
+  }
+
+  setGoal(name) {
+    this.goal = name;
+    if (this.onGoal) this.onGoal(this.label);
+  }
+
+  update(dt) {
+    const cat = this.cat;
+    if (cat.state === 'sleep') this.energy = Math.min(1, this.energy + dt / 90);
+    else this.energy = Math.max(0, this.energy - dt / (ENERGY_HOURS * 3600));
+    if (this.mischiefIn > 0) this.mischiefIn -= dt * (cat.angry ? 4 : 1);
+    if (this.goal || this.heldBy) return;
+    // Only start something when nothing else has the cat.
+    const calm = cat.state === 'idle' || cat.state === 'sit' || cat.state === 'walk';
+    if (!calm || cat.chase || this.needs.busy || this.mischief.busy) return;
+    this.rest -= dt;
+    if (this.rest > 0) return;
+    this.run(this.pickGoal());
+  }
+
+  goalWeights() {
+    const cat = this.cat;
+    const w = cat.kitten ? { ...GOALS, ...KITTEN_GOALS } : { ...GOALS };
+    const onWindow = cat.ground.id != null;
+    if (this.others().length && !cat.kitten) w.play = PLAY_WITH_COMPANY;
+    if (cat.kitten && !this.parentsHere().length) w.follow = 0;
+    if (!this.others().length) w.play = 0;
+    if (!onWindow) w.patrol *= 0.3;                    // the floor is boring
+    w.nap += (1 - this.energy) * 6;
+    if (cat.angry) { w.scratch *= 4; w.mischief *= 3; w.nap *= 0.2; }
+    const m = this.mischief;
+    if (!m.on || !m.autoPlay || this.mischiefIn > 0) w.mischief = 0;
+    if (this.needs.asking && !this.needs.bowls.some((b) => b.amount > 0)) w.beg = cat.angry ? 5 : 2.5;
+    if (!this.world.allSurfaces().length) w.explore = 0;
+    if (this.lastGoal) w[this.lastGoal] *= 0.3;         // rarely the same thing twice
+    return w;
+  }
+
+  pickGoal() {
+    const w = this.goalWeights();
+    const total = Object.values(w).reduce((a, b) => a + b, 0);
+    let r = Math.random() * total;
+    for (const [k, v] of Object.entries(w)) if ((r -= v) <= 0) return k;
+    return 'patrol';
+  }
+
+  async run(name) {
+    this.setGoal(name);
+    let ok = true;
+    try {
+      await this[name]();
+    } catch (e) {
+      ok = false; // interrupted: fine, pick something else soon
+    }
+    this.lastGoal = name;
+    this.setGoal(null);
+    this.rest = rand(...(ok ? GOAL_REST : GOAL_RETRY));
+    if (this.cat.state === 'idle') this.cat.nextActionIn = this.rest;
+  }
+
+  // ---------- goals ----------
+  async explore() {
+    const target = this.pickWindowTarget();
+    if (!target) return this.patrol();
+    await this.goTo(target.ground, target.x);
+    // Arrived: have a look around, maybe sit down for a bit.
+    this.faceAway();
+    await this.cat.sitFor(rand(2, 5));
+  }
+
+  async patrol() {
+    const cat = this.cat, g = cat.ground;
+    const ends = [g.x0 + 20, g.x1 - 20];
+    if (Math.random() < 0.5) ends.reverse();
+    for (const x of ends) {
+      await this.stroll(x);
+      // Peek over the edge.
+      cat.facing = x < (g.x0 + g.x1) / 2 ? -1 : 1;
+      await cat.idleFor(rand(0.8, 1.8));
+    }
+  }
+
+  async nap() {
+    const cat = this.cat;
+    // Somewhere up high and cozy: a window ledge (not maximized) beats the floor.
+    if (cat.ground.id == null || Math.random() < 0.5) {
+      const target = this.pickWindowTarget(true);
+      if (target) await this.goTo(target.ground, target.x);
+    }
+    await cat.sitFor(rand(1, 2.5));
+    await cat.napFor(rand(25, 70));
+    this.energy = 1;
+  }
+
+  async scratch() {
+    const cat = this.cat, g = cat.ground;
+    await this.stroll(clamp(cat.x + rand(-160, 160), g.x0 + 30, g.x1 - 30));
+    await cat.scratchFor();
+  }
+
+  async watch() {
+    const cat = this.cat;
+    const sec = rand(4, 8);
+    const end = performance.now() + sec * 1000;
+    while (performance.now() < end) {
+      if (cat.cursor) cat.facing = cat.cursor.x >= cat.x ? 1 : -1;
+      await cat.sitFor(0.5);
+    }
+  }
+
+  async mischief() {
+    const cat = this.cat;
+    this.mischiefIn = rand(...(cat.angry ? ANGRY_MISCHIEF_COOLDOWN : MISCHIEF_COOLDOWN));
+    // Needs a window to play on: the one it is on, or one it goes to.
+    if (cat.ground.id == null) {
+      const target = this.pickWindowTarget();
+      if (!target) return;
+      await this.goTo(target.ground, target.x);
+    }
+    await this.mischief.play(Math.random() < 0.3 ? 'window' : 'tab', false);
+  }
+
+  async climbEdge() {
+    const cat = this.cat;
+    // Walk over to the nearest screen edge first (climbNow itself just hops there).
+    const d = this.map.displayAt(cat.x, cat.y - 4);
+    const y = cat.y - 20;
+    const edges = [];
+    if (this.map.wallAt(-1, cat.x, y) != null) edges.push(d.x + 60);
+    if (this.map.wallAt(1, cat.x, y) != null) edges.push(d.x + d.width - 60);
+    if (edges.length) {
+      edges.sort((a, b) => Math.abs(a - cat.x) - Math.abs(b - cat.x));
+      await this.stroll(clamp(edges[0], cat.ground.x0 + 16, cat.ground.x1 - 16));
+    }
+    cat.climbNow();
+    await this.untilFree(25);
+  }
+
+  async beg() {
+    const cat = this.cat;
+    // Go to where you are (below the cursor), sit in front of you and meow.
+    if (cat.cursor) {
+      const floorish = cat.ground;
+      const x = clamp(cat.cursor.x + (cat.x < cat.cursor.x ? -90 : 90), floorish.x0 + 20, floorish.x1 - 20);
+      await this.stroll(x);
+      cat.facing = cat.cursor.x >= cat.x ? 1 : -1;
+    }
+    for (let i = 0; i < 2; i++) {
+      cat.meow();
+      await this.untilFree(3);
+      await cat.sitFor(rand(1.5, 3));
+    }
+  }
+
+  // ---------- company ----------
+  others() { return this.household ? this.household.cats.filter((c) => c !== this.cat) : []; }
+  parentsHere() {
+    const p = this.cat.parents || [];
+    return this.others().filter((c) => p.includes(c.id));
+  }
+
+  // A cat that is free to play right now: resting between goals and calm.
+  canPlay(other) {
+    const m = this.household.memberOf(other);
+    if (!m || m.brain.goal || m.brain.heldBy || m.needs.busy || m.mischief.busy || other.chase) return false;
+    return ['idle', 'sit', 'walk', 'sleep'].includes(other.state);
+  }
+
+  // Kitten: trot after a parent and sit near it.
+  async follow() {
+    const cat = this.cat;
+    const parent = this.parentsHere()[Math.floor(Math.random() * this.parentsHere().length)];
+    if (!parent) return;
+    const side = cat.x < parent.x ? -1 : 1;
+    await this.goTo(parent.ground, parent.x + side * rand(35, 70));
+    cat.facing = parent.x >= cat.x ? 1 : -1;
+    await cat.sitFor(rand(3, 7));
+  }
+
+  // Go to another cat and play: tag, a wrestling cloud, or grooming.
+  async play() {
+    const cat = this.cat;
+    const others = this.others();
+    if (!others.length) return;
+    // Kittens prefer their parents, parents their kittens, else anyone.
+    const pick = others[Math.floor(Math.random() * others.length)];
+    await this.goTo(pick.ground, pick.x + (cat.x < pick.x ? -70 : 70));
+    // Wait a little for it to be free, then recruit it.
+    const end = performance.now() + PARTNER_WAIT * 1000;
+    while (!this.canPlay(pick)) {
+      if (performance.now() > end) return;
+      await cat.sitFor(0.6);
+    }
+    const partner = this.household.memberOf(pick).brain;
+    partner.heldBy = this;
+    if (partner.onGoal) partner.onGoal(partner.label);
+    try {
+      if (pick.state === 'sleep') await pick.idleFor(0.4);
+      const game = cat.kitten || pick.kitten ? pickOne(['tag', 'wrestle', 'tag']) : pickOne(['tag', 'wrestle', 'groom']);
+      await this[game](cat, pick);
+      this.household.addBond(cat, pick, game === 'groom' ? 1.5 : 1);
+      if (game === 'groom') this.household.maybeKitten(cat, pick);
+    } finally {
+      partner.heldBy = null;
+      partner.rest = rand(...GOAL_REST);
+      if (partner.onGoal) partner.onGoal(partner.label);
+    }
+  }
+
+  // Tag: one runs off along the ledge, the other races after it; then they swap.
+  async tag(a, b) {
+    let runner = b, chaser = a;
+    const rounds = Math.floor(rand(...TAG_ROUNDS));
+    for (let i = 0; i < rounds; i++) {
+      const g = runner.ground;
+      let dir = Math.random() < 0.5 ? -1 : 1;
+      const room = dir > 0 ? g.x1 - 20 - runner.x : runner.x - (g.x0 + 20);
+      if (room < 140) dir = -dir;
+      const target = clamp(runner.x + dir * rand(200, 380), g.x0 + 20, g.x1 - 20);
+      const run = runner.walkTo(target, 215);
+      await wait(350);
+      const follow = chaser.ground.id === runner.ground.id
+        ? chaser.walkTo(target - dir * 55, 230)
+        : chaser.hopTo(runner.ground, target - dir * 55);
+      await Promise.all([run, follow]);
+      runner.facing = -dir;
+      chaser.facing = dir;
+      await Promise.all([runner.idleFor(0.5), chaser.idleFor(0.5)]);
+      [runner, chaser] = [chaser, runner];
+    }
+    await Promise.all([a.sitFor(rand(1.5, 3)), b.sitFor(rand(1.5, 3))]);
+  }
+
+  // Wrestle: pounce, then a rolling dust cloud of paws and tails; both pop out dizzy.
+  async wrestle(a, b) {
+    const side = a.x < b.x ? 1 : -1;
+    await a.walkTo(b.x - side * 24, 200);
+    await this.household.fightCloud(a, b);
+    a.facing = side; b.facing = -side;
+    (Math.random() < 0.5 ? a : b).dizzyTime = DIZZY_TIME;
+    await Promise.all([a.sitFor(rand(1.5, 3)), b.sitFor(rand(1.5, 3))]);
+  }
+
+  // Groom: sit close, face each other, hearts.
+  async groom(a, b) {
+    const side = a.x < b.x ? 1 : -1;
+    await a.walkTo(b.x - side * 36, 90);
+    a.facing = side; b.facing = -side;
+    const n = Math.floor(rand(...GROOM_HEARTS));
+    for (let i = 0; i < n; i++) {
+      await Promise.all([a.sitFor(1.1), b.sitFor(1.1)]);
+      (i % 2 ? a : b).spawnParticle('heart');
+    }
+    a.smugTime = b.smugTime = 1.5;
+  }
+
+  // ---------- getting around ----------
+  // Walk, hop, climb — whatever it takes to stand on `T` at x = tx.
+  async goTo(T, tx) {
+    const cat = this.cat;
+    for (let leg = 0; leg < 8; leg++) {
+      const g = cat.ground;
+      const landX = clamp(tx, T.x0 + 24, T.x1 - 24);
+      if (this.samePerch(g, T)) { await this.stroll(landX); return; }
+      const dT = this.map.displayAt(landX, T.y + 4);
+      const dC = this.map.displayAt(cat.x, cat.y - 4);
+      if (dT !== dC) { await this.toDisplay(dT, landX); continue; }
+
+      // Closest spot on its own perch to the target, and how far the jump would be.
+      const fromX = clamp(landX, g.x0 + 16, g.x1 - 16);
+      const up = g.y - T.y;
+      const across = Math.abs(landX - fromX);
+      if (up <= HOP_UP_MAX && across <= HOP_SIDE_MAX) {
+        await this.stroll(fromX);
+        await this.maybeDetour();
+        await cat.hopTo(T, clamp(landX, fromX - HOP_SIDE_MAX, fromX + HOP_SIDE_MAX));
+        continue;
+      }
+      if (up <= HOP_UP_MAX) {
+        // Level or below but far away: get down to the floor first.
+        await cat.hopTo(cat.floorGround(cat.x), cat.x + Math.sign(landX - cat.x) * 60);
+        continue;
+      }
+      // Too high to jump: climb up beside it, then leap across.
+      await this.climbAndLeap(T, landX, dC);
+      return;
+    }
+  }
+
+  async climbAndLeap(T, landX, d) {
+    const cat = this.cat;
+    const w = this.world.get(T.id);
+    const maximized = w && w.maximized;
+    const sides = [];
+    const left = T.x0 - CLIMB_BESIDE_GAP, right = T.x1 + CLIMB_BESIDE_GAP;
+    if (!maximized && left > d.workX + 40) sides.push({ x: left, land: T.x0 + 36 });
+    if (!maximized && right < d.workX + d.workWidth - 40) sides.push({ x: right, land: T.x1 - 36 });
+    sides.sort((a, b) => Math.abs(a.x - cat.x) - Math.abs(b.x - cat.x));
+    const g = cat.ground;
+    if (sides.length) {
+      // Walk along its perch to below the spot first, so the climb goes mostly up...
+      const s = sides[0];
+      await this.stroll(clamp(s.x, g.x0 + 16, g.x1 - 16));
+      await this.maybeDetour();
+      // ...up the screen beside the window until its feet are level with the ledge...
+      await cat.climbTo(s.x, T.y + 6);
+      await this.hang(rand(0.3, 1));
+      // ...and leap over onto it.
+      await cat.hopTo(T, s.land);
+    } else {
+      // No room beside it: climb its face until just under the top, then hop up.
+      const x = clamp(cat.x, T.x0 + 40, T.x1 - 40);
+      await this.stroll(clamp(x, g.x0 + 16, g.x1 - 16));
+      await cat.climbTo(x, T.y + 80);
+      await cat.hopTo(T, x);
+    }
+    await this.stroll(landX);
+  }
+
+  // Walk along the floor to another monitor (hop down first if up on a window).
+  async toDisplay(d, x) {
+    const cat = this.cat;
+    if (cat.ground.id != null) await cat.hopTo(cat.floorGround(cat.x), cat.x);
+    for (let i = 0; i < 4 && this.map.displayAt(cat.x, cat.y - 4) !== d; i++) {
+      const g = cat.ground;
+      const dir = x > cat.x ? 1 : -1;
+      await this.stroll(dir > 0 ? g.x1 - 18 : g.x0 + 18);
+      // Across the gap onto the next monitor's floor.
+      const nx = dir > 0 ? g.x1 + 40 : g.x0 - 40;
+      await cat.hopTo(cat.floorGround(nx), nx);
+    }
+  }
+
+  // Walk to x on this perch, sometimes stopping halfway to look around.
+  async stroll(x) {
+    const cat = this.cat;
+    if (Math.abs(x - cat.x) > 260 && Math.random() < DETOUR_CHANCE) {
+      await cat.walkTo((cat.x + x) / 2);
+      await this.maybeDetour(true);
+    }
+    await cat.walkTo(x);
+  }
+
+  // Little things on the way: look around, sit a moment, scratch, meow.
+  async maybeDetour(force = false) {
+    if (!force && Math.random() > DETOUR_CHANCE) return;
+    const cat = this.cat;
+    const r = Math.random();
+    if (r < 0.45) { cat.facing = -cat.facing; await cat.idleFor(rand(0.6, 1.5)); cat.facing = -cat.facing; }
+    else if (r < 0.8) await cat.sitFor(rand(1, 2.5));
+    else if (r < 0.92) await cat.scratchFor();
+    else { cat.meow(); await this.untilFree(3); }
+  }
+
+  // ---------- helpers ----------
+  // A window ledge to go to: not the one it is on, rather not a maximized one.
+  pickWindowTarget(cozy = false) {
+    const cat = this.cat;
+    const options = this.world.allSurfaces().filter((o) => !this.samePerch(o.ground, cat.ground));
+    if (!options.length) return null;
+    const weights = options.map((o) => {
+      let wt = o.w.maximized ? 0.35 : 2;
+      if (o.w.id === this.world.foreground) wt *= cozy ? 0.3 : 1.2; // naps away from your work
+      // Prefer the same monitor a bit (fewer long treks).
+      if (this.map.displayAt(o.ground.x0, o.ground.y + 2) === this.map.displayAt(cat.x, cat.y - 2)) wt *= 1.6;
+      return wt;
+    });
+    let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+    let pick = options[0];
+    for (let i = 0; i < options.length; i++) if ((r -= weights[i]) <= 0) { pick = options[i]; break; }
+    const g = pick.ground;
+    return { ground: g, x: rand(g.x0 + 30, g.x1 - 30) };
+  }
+
+  samePerch(a, b) { return a && b && a.id === b.id && Math.abs(a.y - b.y) < 3 && a.x0 < b.x1 && b.x0 < a.x1; }
+
+  faceAway() { this.cat.facing = Math.random() < 0.5 ? -1 : 1; }
+
+  // Hang on the wall a moment (throws if it slipped off meanwhile).
+  async hang(sec) {
+    await wait(sec * 1000);
+    if (this.cat.state !== 'wallClimb') throw new Error('fell off');
+  }
+
+  // Wait until the cat is free again (after a trick that runs on its own).
+  untilFree(maxSec) {
+    const cat = this.cat;
+    return new Promise((resolve) => {
+      const end = performance.now() + maxSec * 1000;
+      const check = () => {
+        if ((cat.isFree() && cat.state !== 'trek') || performance.now() > end) resolve();
+        else setTimeout(check, 150);
+      };
+      setTimeout(check, 200);
+    });
+  }
+}

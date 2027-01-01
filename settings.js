@@ -10,6 +10,9 @@ const DEFAULTS = {
   mischief: 'playful',
   // Plays with tabs and windows by itself now and then (else only from the menu).
   autoPlay: true,
+  // Hungry cats raid the desktop Recycle Bin: off | pretend | real. Real deletes the
+  // eaten file for good, so it is never the default (the menu asks before turning it on).
+  binSnacks: 'pretend',
 };
 
 let file = null;

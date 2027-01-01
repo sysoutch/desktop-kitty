@@ -61,6 +61,7 @@ class Household {
     this.api = api;
     this.members = [];       // { cat, mischief, needs, brain }
     this.pantry = new Pantry();
+    this.bin = new BinSnacks(api, world); // Recycle Bin raids (binSnacks.js)
     this.bonds = {};         // "idA|idB" -> bond points
     this.lastKitten = 0;     // ms timestamp
     this.clouds = [];        // fight clouds { x, y, t, cats: [a, b] }
@@ -281,6 +282,7 @@ class Household {
   // ---------- loop ----------
   update(dt) {
     this.pantry.update(dt);
+    this.bin.update(dt, !this.paused && this.members.some((m) => m.needs.hunger < ASK_BELOW));
     this.updateClouds(dt);
     for (const m of this.members) {
       m.cat.update(dt);
@@ -306,6 +308,7 @@ class Household {
     for (const c of this.clouds) this.drawCloud(ctx, c);
     const any = this.members[0];
     if (any) this.pantry.draw(ctx, (c, b) => any.needs.drawBowl(c, b));
+    this.bin.draw(ctx);
     for (const m of this.members) if (!m.cat.hidden) m.needs.draw(ctx);
   }
 

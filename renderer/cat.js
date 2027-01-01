@@ -1020,6 +1020,12 @@ class Cat {
     if (w.pause > 0) {
       w.pause -= dt;
       w.vx = w.vy = 0;
+      if (w.binReach) {
+        // Paw in the Recycle Bin (reachInto): aim the reaching paw at it, look at it.
+        w.reachAim = { x: (w.binReach.x - this.x) / this.scale, y: (w.binReach.y - this.y) / this.scale };
+        w.look = clamp(w.reachAim.x / 40, -1, 1);
+        return;
+      }
       w.look = Math.sin(w.pause * 2.4);
       return;
     }
@@ -1148,6 +1154,25 @@ class Cat {
         this.wall.dur = Infinity;
       });
     });
+  }
+
+  // Hanging on the screen: paw at (x, y) for `sec` seconds (the Recycle Bin icon, brain.js
+  // "raid"). Stays on the wall afterwards; the goal decides when to let go.
+  reachInto(x, y, sec) {
+    if (this.state !== 'wallClimb' || !this.wall) return Promise.reject(new Error('not on the wall'));
+    return this.runAct(['wallClimb'], () => {
+      const w = this.wall;
+      w.binReach = { x, y };
+      w.pause = sec + 0.2;
+      w.dur = Infinity;
+    }, sec);
+  }
+
+  stopReaching() {
+    const w = this.wall;
+    if (!w) return;
+    w.binReach = null;
+    w.reachAim = null;
   }
 
   // ---------- eating and drinking (needs.js decides when) ----------

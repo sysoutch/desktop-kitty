@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, screen, Menu, Tray, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Menu, Tray, nativeImage, dialog } = require('electron');
 const path = require('path');
 const tracker = require('./windowTracker');
 const tabScanner = require('./tabs/tabScanner');
 const settings = require('./settings');
+const recycleBin = require('./desktop/recycleBin');
 
 // Same data folder for `npm start` and the installed app (the packaged build would use
 // its product name, "Desktop Kitty", and start without your cats).
@@ -254,6 +255,71 @@ function mischiefItem() {
   };
 }
 
+// Hungry cats raid the desktop Recycle Bin. "Really eat them" deletes files for good,
+// so it asks first.
+const BIN_MODES = [
+  { id: 'off', label: 'Off' },
+  { id: 'pretend', label: 'Pretend (the files stay)' },
+  { id: 'real', label: 'Really eat them (gone for good)' },
+];
+
+function setBinMode(mode) {
+  if (mode === 'real' && settings.get('binSnacks') !== 'real') {
+    const choice = dialog.showMessageBoxSync({
+      type: 'warning',
+      title: 'Desktop Kitty',
+      message: 'Let the cats really eat files from the Recycle Bin?',
+      detail: 'When a cat is hungry it takes one item out of your Recycle Bin and eats it. '
+        + 'That item is deleted for good and can\'t be restored.',
+      buttons: ['Let them eat', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (choice !== 0) { refreshTray(); return; }
+  }
+  settings.set('binSnacks', mode);
+  refreshTray();
+}
+
+function binItem() {
+  const mode = settings.get('binSnacks');
+  return {
+    label: 'Recycle Bin snacks',
+    submenu: BIN_MODES.map((m) => ({ label: m.label, type: 'radio', checked: mode === m.id, click: () => setBinMode(m.id) })),
+  };
+}
+
+// "Just pretend" mischief also keeps the Recycle Bin untouched.
+function binEatsForReal() {
+  return settings.get('binSnacks') === 'real' && settings.get('mischief') !== 'pretend';
+}
+
+// Tests set KITTY_BIN_ONLY to a name prefix so the cats only eat the test's own files.
+const BIN_ONLY = process.env.KITTY_BIN_ONLY || null;
+
+// What a cat needs to plan a raid: the mode, how much is in the bin, and where the
+// icon is (overlay coords; null when the desktop icons are hidden).
+ipcMain.handle('bin-info', () => {
+  const mode = settings.get('binSnacks');
+  if (mode === 'off') return { mode };
+  let icon = null, count = 0;
+  try {
+    const r = recycleBin.iconRect();
+    if (r) icon = toLocal(r);
+    const list = recycleBin.items();
+    count = BIN_ONLY ? list.filter((i) => i.name.startsWith(BIN_ONLY)).length : list.length;
+  } catch (e) { console.log('[bin] info failed:', e.message); }
+  return { mode, count, icon };
+});
+
+// The cat's paw is in the bin: take one item out (and delete it when eating for real).
+ipcMain.handle('bin-eat', () => {
+  if (settings.get('binSnacks') === 'off') return { ok: false, reason: 'off' };
+  try { return recycleBin.eat({ real: binEatsForReal(), only: BIN_ONLY }); }
+  catch (e) { return { ok: false, reason: e.message }; }
+});
+
 // ---------- tray ----------
 // Start with Windows: the dev build starts electron.exe with the app folder as argument.
 // `name` is what Windows shows under Startup apps (default would be "electron.app.Electron").
@@ -298,6 +364,7 @@ function trayMenu() {
     { type: 'separator' },
     chaseItem(),
     mischiefItem(),
+    binItem(),
     {
       label: catCount >= MAX_CATS ? `Adopt a cat (${MAX_CATS} is the limit)` : 'Adopt a cat',
       enabled: catCount < MAX_CATS,
@@ -364,12 +431,14 @@ ipcMain.on('show-cat-menu', (e, payload) => {
         { label: 'Climb the edge!', click: send('climb') },
         { label: 'Climb the screen!', click: send('climbScreen') },
         { label: 'Scratch the screen!', click: send('scratch') },
+        { label: 'Raid the Recycle Bin!', enabled: settings.get('binSnacks') !== 'off', click: send('raidBin') },
         { type: 'separator' },
         { label: 'Play with a tab!', enabled: playing, click: send('playTab') },
         { label: 'Play with this window!', enabled: playing, click: send('playWindow') },
       ],
     },
     mischiefItem(),
+    binItem(),
     { label: 'Clean up the scratches', click: send('clearScratches') },
     { type: 'separator' },
     { label: 'Adopt another cat', enabled: info.canAdopt !== false, click: send('adopt') },

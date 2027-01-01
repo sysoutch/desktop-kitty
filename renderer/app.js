@@ -159,6 +159,7 @@ if (bridge && bridge.onCatMenu) {
     else if (action === 'clearScratches') scratches.clear();
     else if (action === 'playTab') m.mischief.play('tab', true);
     else if (action === 'playWindow') m.mischief.play('window', true);
+    else if (action === 'raidBin') m.brain.doNext('raid');
     else if (action === 'adopt') household.adopt(c);
     else if (action === 'sendAway') household.remove(c);
   });

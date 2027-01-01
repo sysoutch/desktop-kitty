@@ -20,5 +20,7 @@ contextBridge.exposeInMainWorld('kitty', {
   windowAction: (req) => ipcRenderer.invoke('window-act', req),
   scanTabs: (hwnd, manual) => ipcRenderer.invoke('tabs-scan', { hwnd, manual: !!manual }),
   tabAction: (req) => ipcRenderer.invoke('tabs-act', req),
+  binInfo: () => ipcRenderer.invoke('bin-info'),
+  binEat: () => ipcRenderer.invoke('bin-eat'),
   quit: () => ipcRenderer.send('quit'),
 });

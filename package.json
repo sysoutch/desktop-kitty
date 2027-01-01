@@ -30,6 +30,7 @@
       "settings.js",
       "windowTracker.js",
       "renderer/**",
+      "desktop/**",
       "tabs/**",
       "assets/**",
       "!renderer/preview.html",

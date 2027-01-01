@@ -41,7 +41,7 @@ workflow by hand (Actions > Release > Run workflow) only builds them, as a run a
 - **Tray icon** (the cat head; on Windows 11 it may start in the **^** overflow area, drag it
   onto the taskbar to keep it visible). Left click shows or hides the cats. Right click:
   *Hide / Show the cats*, *Pause (nap time, no mischief)*, *Chase the cursor*, *Mischief*
-  level, *Adopt a cat*, *Start with Windows*, *Quit Desktop Kitty*. Paused cats nap where
+  level, *Recycle Bin snacks*, *Adopt a cat*, *Start with Windows*, *Quit Desktop Kitty*. Paused cats nap where
   they are (a climbing cat lets go first), touch no tabs or windows, and don't get hungry;
   hidden cats use no CPU. Starting the app a second time just shows the cats.
 - **Hover a cat**: it becomes clickable (the rest of the screen stays click-through).
@@ -53,8 +53,8 @@ workflow by hand (Actions > Release > Run workflow) only builds them, as a run a
   tumble from high up) onto the nearest window top or the floor.
 - **Right-click a cat**: its menu opens just below it and shows what that cat is doing and its
   food and water. Feed, Give water, Sleep / Wake, Come to my window, Chase the cursor,
-  Tricks (climb the edge, climb the screen, scratch the screen, play with a tab or window),
-  Mischief level, Clean up the scratches, Adopt another cat, Send this cat away, Quit.
+  Tricks (climb the edge, climb the screen, scratch the screen, raid the Recycle Bin, play
+  with a tab or window), Mischief level, Recycle Bin snacks, Clean up the scratches, Adopt another cat, Send this cat away, Quit.
 - **Quitting**: *Quit Desktop Kitty* in the tray, or *Quit* in a cat's menu.
 
 ## Behavior
@@ -74,6 +74,12 @@ workflow by hand (Actions > Release > Run workflow) only builds them, as a run a
 - **Food and water** drain over a few hours (slower while the app is closed). Hungry or
   thirsty cats ask with a thought bubble, get angry, hiss, scratch more and play with your
   tabs more often. Bowls are shared; one cat eats from a bowl at a time.
+- **Recycle Bin snacks**: a hungry cat with no food down climbs up to the desktop Recycle
+  Bin icon, paws a file out, drops down with it and munches it (with a "nom: file name" tag).
+  An empty bin gets a sad look. *Recycle Bin snacks* in the menu: *Off*, *Pretend* (the
+  default: the files stay) or *Really eat them*, which deletes the eaten item from the bin
+  for good and asks before it turns on. The icon has to be visible (no window over it, desktop
+  icons shown). Bigger files are more filling.
 - **Climbing**: window sides, screen edges, and the screen surface (seen from behind).
   Sometimes it loses grip and slides down slowly, leaving claw scratches.
 - **Scratches** on the screen fade after about a minute.
@@ -100,12 +106,17 @@ workflow by hand (Actions > Release > Run workflow) only builds them, as a run a
   virtual screen; polls windows, displays and the cursor; window and tab actions; menu;
   settings (`settings.js`).
 - `windowTracker.js`: Win32 calls through **koffi**. `tabs/`: UI Automation worker for tabs.
+- `desktop/recycleBin.js`: finds the Recycle Bin icon (asks Explorer's desktop icon list),
+  reads what is in the bin and removes one item when a cat eats it for real.
 - `renderer/cat.js` (behaviour and goal steps) and `renderer/catArt.js` (drawing).
-- `renderer/brain.js` (goals), `needs.js` (food and water), `household.js` (cats, bowls,
+- `renderer/brain.js` (goals), `needs.js` (food and water), `binSnacks.js` (the Recycle Bin
+  raid's paper snack and name tag), `household.js` (cats, bowls,
   bonds, kittens, saving), `chase.js`, `mischief.js`, `scratches.js`, `perchWorld.js`,
   `screenMap.js`, `app.js` (loop, input, menu bridge).
 - `renderer/preview.html`: dev aid that draws the cat large in every pose.
 - `assets/`: tray and app icons, drawn by `tools/make-icons.py` (Pillow) at every tray size.
+- `KITTY_BIN_ONLY=<prefix>` lets the cats eat only Recycle Bin items whose names start with
+  it (tests use it so they never touch real files).
 - `KITTY_DEBUG=1` exposes `global.kittyDebug` in the main process (with `--inspect`) so tests can
   drive the tray menu without moving the mouse.
 

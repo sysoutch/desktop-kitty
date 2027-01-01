@@ -15,6 +15,15 @@ const DETOUR_CHANCE = 0.3;         // per leg of a trip: stop to look around, sc
 const ENERGY_HOURS = 0.6;          // awake this long: wants a nap
 const MISCHIEF_COOLDOWN = [40, 90];
 const ANGRY_MISCHIEF_COOLDOWN = [10, 22];
+// Recycle Bin raids (binSnacks.js): hungry, no food down, and the bin icon in reach.
+const RAID_HUNGRY = 3;
+const RAID_ANGRY = 6;
+const RAID_EMPTY_BIN = 0.4;        // it still checks now and then, and is disappointed
+const RAID_AIM = { x: 0.62, y: 0.42 }; // where in the icon's box the paw goes (the bin picture)
+const RAID_HANG = { x: 48, y: 44 };    // where the cat hangs, from that spot (px at full size)
+const RAID_REACH_TIME = 1.4;           // s of pawing around in the bin
+const RAID_CLIMB_TRIES = 3;            // climbs before a slippery screen wins
+const LAND_WAIT = 6;                   // s to wait for a drop to finish
 
 // Base weights; goalWeights() adjusts them for mood, needs and what is possible.
 const GOALS = {
@@ -26,6 +35,7 @@ const GOALS = {
   mischief: 1.4,   // go play with tabs / window buttons (if allowed)
   climbEdge: 0.5,  // climb a screen edge or window side for fun
   beg: 0,          // hungry or thirsty and no bowl: follow you around and meow
+  raid: 0,         // hungry and no food: climb to the desktop Recycle Bin and eat a file
   play: 0,         // play with another cat (only with company)
   follow: 0,       // kittens: stay close to a parent
 };
@@ -45,6 +55,7 @@ const GOAL_LABELS = {
   mischief: 'up to mischief',
   climbEdge: 'climbing for fun',
   beg: 'begging for food',
+  raid: 'raiding the Recycle Bin',
   play: 'playing with a friend',
   follow: 'following a parent',
 };
@@ -66,6 +77,7 @@ class Brain {
     this.lastGoal = null;
     this.mischiefIn = rand(...MISCHIEF_COOLDOWN) * 0.5;
     this.onGoal = null;        // callback(label) when the goal changes (menu status)
+    this.wanted = null;        // a goal asked for from the menu, started as soon as it can
     cat.brain = this;
     mischief.brainDriven = true; // its auto-play now comes from the "mischief" goal
   }
@@ -91,7 +103,17 @@ class Brain {
     if (!calm || cat.chase || this.needs.busy || this.mischief.busy) return;
     this.rest -= dt;
     if (this.rest > 0) return;
-    this.run(this.pickGoal());
+    const next = this.wanted || this.pickGoal();
+    this.wanted = null;
+    this.run(next);
+  }
+
+  // Menu trick: drop whatever it is doing and do `name` next.
+  doNext(name) {
+    this.wanted = name;
+    this.rest = 0;
+    this.cat.failAct('asked'); // ends the running goal at its current step
+    if (this.cat.state === 'sleep') this.cat.goIdle(0.2, 0.4);
   }
 
   goalWeights() {
@@ -107,6 +129,11 @@ class Brain {
     const m = this.mischief;
     if (!m.on || !m.autoPlay || this.mischiefIn > 0) w.mischief = 0;
     if (this.needs.asking && !this.needs.bowls.some((b) => b.amount > 0)) w.beg = cat.angry ? 5 : 2.5;
+    const bin = this.household && this.household.bin;
+    const noFood = !this.needs.bowls.some((b) => b.kind === 'food' && b.amount > 0);
+    if (bin && !bin.raider && noFood && this.needs.hunger < ASK_BELOW && bin.reachableIcon()) {
+      w.raid = bin.info.count > 0 ? (cat.angry ? RAID_ANGRY : RAID_HUNGRY) : RAID_EMPTY_BIN;
+    }
     if (!this.world.allSurfaces().length) w.explore = 0;
     if (this.lastGoal) w[this.lastGoal] *= 0.3;         // rarely the same thing twice
     return w;
@@ -226,6 +253,83 @@ class Brain {
       await this.untilFree(3);
       await cat.sitFor(rand(1.5, 3));
     }
+  }
+
+  // Climb up to the Recycle Bin icon, paw a file out, drop down with it and munch it.
+  // Eating it for real (a setting in main) deletes that file from the bin for good.
+  async raid() {
+    const cat = this.cat;
+    const bin = this.household && this.household.bin;
+    if (!bin || bin.raider) return;
+    await bin.refresh();
+    const icon = bin.reachableIcon();
+    if (!icon) { cat.moodFace = { kind: 'curious', t: 0 }; return; } // can't see it: covered or hidden
+    bin.raider = cat;
+    // Busy getting food: no meowing for a bowl on the way (a meow would stop the climb).
+    this.needs.busy = true;
+    try {
+      const k = cat.scale;
+      const aim = { x: icon.x + icon.width * RAID_AIM.x, y: icon.y + icon.height * RAID_AIM.y };
+      const d = this.map.displayAt(aim.x, aim.y);
+      // Hang beside it, on the side with room (right of it unless it's at the right edge).
+      const side = aim.x + (RAID_HANG.x + 40) * k > d.workX + d.workWidth ? -1 : 1;
+      const hang = { x: aim.x + side * RAID_HANG.x * k, y: aim.y + RAID_HANG.y * k };
+      if (this.map.displayAt(cat.x, cat.y - 4) !== d) await this.toDisplay(d, hang.x);
+      // Up the screen to it. Slipped off on the way? It's hungry: dust off, try again.
+      for (let tries = 1; ; tries++) {
+        await this.stroll(clamp(hang.x, cat.ground.x0 + 16, cat.ground.x1 - 16));
+        try {
+          await cat.climbTo(hang.x, hang.y);
+          await this.hang(rand(0.3, 0.6));
+          break;
+        } catch (e) {
+          if (cat.state !== 'fall' || tries >= RAID_CLIMB_TRIES) throw e;
+          await this.landed();
+          await cat.idleFor(rand(0.8, 1.6));
+        }
+      }
+      // Paw around in there; main picks the item meanwhile (and deletes it, if real).
+      const eating = this.household.api.binEat();
+      await cat.reachInto(aim.x, aim.y, RAID_REACH_TIME);
+      const res = await eating;
+      cat.stopReaching();
+      if (res && res.ok) {
+        const snack = bin.pull(cat, aim, res.name);
+        bin.say(cat, `${res.real ? 'nom' : 'nom (pretend)'}: ${BinSnacks.shortName(res.name)}`);
+        await wait(450); // into its paw
+        cat.letGoOfWall();
+        await this.landed();
+        bin.putDown(snack);
+        const fill = bin.fillFor(res.size);
+        await cat.goEat(snack, (dt) => bin.chew(snack, dt, this.needs, fill));
+      } else {
+        // Nothing in there (or it couldn't take it): let go, land, sulk.
+        cat.letGoOfWall();
+        await this.landed();
+        bin.say(cat, 'the bin is empty…', true);
+        cat.moodFace = { kind: 'sad', t: 0 };
+        await cat.sitFor(rand(1.5, 2.5));
+      }
+    } finally {
+      this.needs.busy = false;
+      if (bin.raider === cat) bin.raider = null;
+      cat.stopReaching();
+      for (const s of bin.snacks.filter((o) => o.cat === cat)) bin.remove(s);
+      bin.refresh();
+    }
+  }
+
+  // Wait for a drop (off the wall) to end on something solid.
+  landed() {
+    const cat = this.cat;
+    return new Promise((resolve) => {
+      const end = performance.now() + LAND_WAIT * 1000;
+      const check = () => {
+        if (!['fall', 'hop', 'wallClimb'].includes(cat.state) || performance.now() > end) resolve();
+        else setTimeout(check, 100);
+      };
+      setTimeout(check, 100);
+    });
   }
 
   // ---------- company ----------

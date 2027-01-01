@@ -26,6 +26,12 @@ npm start
 ```
 
 ## Controls
+- **Tray icon** (the cat head; on Windows 11 it may start in the **^** overflow area, drag it
+  onto the taskbar to keep it visible). Left click shows or hides the cats. Right click:
+  *Hide / Show the cats*, *Pause (nap time, no mischief)*, *Chase the cursor*, *Mischief*
+  level, *Adopt a cat*, *Start with Windows*, *Quit Desktop Kitty*. Paused cats nap where
+  they are (a climbing cat lets go first), touch no tabs or windows, and don't get hungry;
+  hidden cats use no CPU. Starting the app a second time just shows the cats.
 - **Hover a cat**: it becomes clickable (the rest of the screen stays click-through).
 - **Move the cursor toward a cat**: now and then it reacts: sometimes not at all, sometimes
   happy (^^ and a heart), curious (?), sad (...) or annoyed (MEOW!). Its mood shifts the odds:
@@ -37,6 +43,7 @@ npm start
   food and water. Feed, Give water, Sleep / Wake, Come to my window, Chase the cursor,
   Tricks (climb the edge, climb the screen, scratch the screen, play with a tab or window),
   Mischief level, Clean up the scratches, Adopt another cat, Send this cat away, Quit.
+- **Quitting**: *Quit Desktop Kitty* in the tray, or *Quit* in a cat's menu.
 
 ## Behavior
 
@@ -86,6 +93,9 @@ npm start
   bonds, kittens, saving), `chase.js`, `mischief.js`, `scratches.js`, `perchWorld.js`,
   `screenMap.js`, `app.js` (loop, input, menu bridge).
 - `renderer/preview.html`: dev aid that draws the cat large in every pose.
+- `assets/`: tray and app icons, drawn by `tools/make-icons.py` (Pillow) at every tray size.
+- `KITTY_DEBUG=1` exposes `global.kittyDebug` in the main process (with `--inspect`) so tests can
+  drive the tray menu without moving the mouse.
 
 ## Notes & tuning
 - Tuning values are named constants at the top of each renderer file.

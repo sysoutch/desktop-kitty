@@ -1054,6 +1054,8 @@ class Cat {
   // Each returns a Promise that resolves when the step is done and rejects when
   // something else takes over (picked up, food, a chase, ...).
   runAct(states, start, timeout = null) {
+    // Paused from the tray: goals stop at their next step (the cat naps instead).
+    if (this.household && this.household.paused) return Promise.reject(new Error('paused'));
     return new Promise((resolve, reject) => {
       if (this.act) this.failAct('replaced');
       // Timed steps count from now, not from when the state began (a cat that is

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Menu, Tray, nativeImage } = require('electron');
 const path = require('path');
 const tracker = require('./windowTracker');
 const tabScanner = require('./tabs/tabScanner');
@@ -11,6 +11,11 @@ let onTopTimer = null;
 let lastKey = '';
 let lastWindows = []; // perchable windows in overlay coords, topmost first
 let chaseMode = false; // "Chase the cursor" (not saved: it would be tiring on every start)
+let tray = null;
+let catsHidden = false;  // tray: Hide cats (overlay hidden, animation stopped)
+let catsPaused = false;  // tray: Pause (cats nap where they are and leave everything alone)
+let catCount = 1;        // reported by the renderer, for "Adopt a cat" (max MAX_CATS)
+const MAX_CATS = 6;      // same limit as renderer/household.js
 
 const TRACK_INTERVAL_MS = 160;
 // The cat only starts tab mischief on its own after the user left mouse and keyboard
@@ -128,6 +133,7 @@ function createWindow() {
     console.log('[main] overlay bounds', JSON.stringify(win.getBounds()));
     win.setIgnoreMouseEvents(true, { forward: true });
     sendMischief();
+    if (catsPaused) win.webContents.send('cats-paused', true);
     startTracking();
     tabScanner.start();
   });
@@ -202,6 +208,7 @@ function sendMischief() {
 function setSetting(key, value) {
   settings.set(key, value);
   sendMischief();
+  refreshTray();
 }
 
 // The cats (coats, ages, food and water, bonds) are saved here so they survive restarts.
@@ -216,6 +223,117 @@ ipcMain.handle('needs-get', () => settings.get('needs') || null);
 function meter(v) {
   const n = Math.round(Math.max(0, Math.min(1, v)) * 5);
   return '\u25AE'.repeat(n) + '\u25AF'.repeat(5 - n);
+}
+
+// ---------- menu pieces shared by the cat menu and the tray ----------
+function setChase(on) {
+  chaseMode = !!on;
+  if (win && !win.isDestroyed()) win.webContents.send('chase-mode', chaseMode);
+  refreshTray();
+}
+
+function chaseItem() {
+  return { label: 'Chase the cursor', type: 'checkbox', checked: chaseMode, click: (item) => setChase(item.checked) };
+}
+
+function mischiefItem() {
+  const { level, autoPlay } = mischiefState();
+  return {
+    label: 'Mischief',
+    submenu: [
+      ...MISCHIEF_LEVELS.map((m) => ({
+        label: m.label, type: 'radio', checked: level === m.id, click: () => setSetting('mischief', m.id),
+      })),
+      { type: 'separator' },
+      { label: 'Plays on its own', type: 'checkbox', checked: autoPlay, enabled: level !== 'off', click: (item) => setSetting('autoPlay', item.checked) },
+    ],
+  };
+}
+
+// ---------- tray ----------
+// Start with Windows: the dev build starts electron.exe with the app folder as argument.
+// `name` is what Windows shows under Startup apps (default would be "electron.app.Electron").
+const LOGIN_ITEM_NAME = 'Desktop Kitty';
+const quoteIfSpaced = (p) => (p.includes(' ') ? `"${p}"` : p);
+function loginItemOptions() {
+  if (app.isPackaged) return { name: LOGIN_ITEM_NAME };
+  return { name: LOGIN_ITEM_NAME, path: quoteIfSpaced(process.execPath), args: [quoteIfSpaced(app.getAppPath())] };
+}
+// getLoginItemSettings() ignores `name` and checks the default one, so look for our own
+// entry in launchItems instead.
+function autostartOn() {
+  const { launchItems = [] } = app.getLoginItemSettings(loginItemOptions());
+  return launchItems.some((i) => i.name === LOGIN_ITEM_NAME && i.enabled);
+}
+function setAutostart(on) {
+  app.setLoginItemSettings({ openAtLogin: !!on, ...loginItemOptions() });
+  refreshTray();
+}
+
+function setHidden(hidden) {
+  catsHidden = !!hidden;
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('cats-visible', !catsHidden);
+    if (catsHidden) win.hide();
+    else { win.showInactive(); win.setAlwaysOnTop(true, 'screen-saver'); }
+  }
+  refreshTray();
+}
+
+function setPaused(paused) {
+  catsPaused = !!paused;
+  if (win && !win.isDestroyed()) win.webContents.send('cats-paused', catsPaused);
+  refreshTray();
+}
+
+function trayMenu() {
+  const many = catCount > 1;
+  return Menu.buildFromTemplate([
+    { label: catsHidden ? (many ? 'Show the cats' : 'Show the cat') : (many ? 'Hide the cats' : 'Hide the cat'), click: () => setHidden(!catsHidden) },
+    { label: 'Pause (nap time, no mischief)', type: 'checkbox', checked: catsPaused, click: (item) => setPaused(item.checked) },
+    { type: 'separator' },
+    chaseItem(),
+    mischiefItem(),
+    {
+      label: catCount >= MAX_CATS ? `Adopt a cat (${MAX_CATS} is the limit)` : 'Adopt a cat',
+      enabled: catCount < MAX_CATS,
+      click: () => { if (catsHidden) setHidden(false); win.webContents.send('cat-menu', 'adopt'); },
+    },
+    { type: 'separator' },
+    { label: 'Start with Windows', type: 'checkbox', checked: autostartOn(), click: (item) => setAutostart(item.checked) },
+    { type: 'separator' },
+    { label: 'Quit Desktop Kitty', click: () => app.quit() },
+  ]);
+}
+
+function trayTooltip() {
+  const cats = catCount === 1 ? '1 cat' : `${catCount} cats`;
+  return `Desktop Kitty: ${cats}${catsHidden ? ', hidden' : catsPaused ? ', napping (paused)' : ''}`;
+}
+
+function refreshTray() {
+  if (!tray) return;
+  tray.setContextMenu(trayMenu());
+  tray.setToolTip(trayTooltip());
+}
+
+function createTray() {
+  // tray.png plus tray@1.25x/@1.5x/@2x/@3x.png: Electron picks the one for the display scale.
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')));
+  tray.on('click', () => setHidden(!catsHidden)); // left click: show / hide
+  refreshTray();
+}
+
+ipcMain.on('cat-count', (e, n) => { catCount = n; refreshTray(); });
+
+// KITTY_DEBUG=1 (plus --inspect): lets a test script open the tray menu at a fixed spot
+// and run its items without moving the real mouse.
+if (process.env.KITTY_DEBUG === '1') {
+  global.kittyDebug = {
+    tray: () => tray, menu: trayMenu, state: () => ({ catsHidden, catsPaused, chaseMode, catCount, autostart: autostartOn(), tooltip: trayTooltip(), visible: !!(win && win.isVisible()) }),
+    popup: (x, y) => tray.popUpContextMenu(trayMenu(), { x, y }), close: () => tray.closeContextMenu(),
+    click: (label) => { const it = trayMenu().items.find((i) => i.label.startsWith(label)); it.click(it, win, {}); return it.label; },
+  };
 }
 
 // payload = the point just under the cat's feet (overlay coords); the menu opens there.
@@ -235,10 +353,7 @@ ipcMain.on('show-cat-menu', (e, payload) => {
     { type: 'separator' },
     { label: 'Sleep / Wake', click: send('toggleSleep') },
     { label: 'Come to my window', click: send('comeHere') },
-    {
-      label: 'Chase the cursor', type: 'checkbox', checked: chaseMode,
-      click: (item) => { chaseMode = item.checked; win.webContents.send('chase-mode', chaseMode); },
-    },
+    chaseItem(),
     {
       label: 'Tricks',
       submenu: [
@@ -250,16 +365,7 @@ ipcMain.on('show-cat-menu', (e, payload) => {
         { label: 'Play with this window!', enabled: playing, click: send('playWindow') },
       ],
     },
-    {
-      label: 'Mischief',
-      submenu: [
-        ...MISCHIEF_LEVELS.map((m) => ({
-          label: m.label, type: 'radio', checked: level === m.id, click: () => setSetting('mischief', m.id),
-        })),
-        { type: 'separator' },
-        { label: 'Plays on its own', type: 'checkbox', checked: autoPlay, enabled: playing, click: (item) => setSetting('autoPlay', item.checked) },
-      ],
-    },
+    mischiefItem(),
     { label: 'Clean up the scratches', click: send('clearScratches') },
     { type: 'separator' },
     { label: 'Adopt another cat', enabled: info.canAdopt !== false, click: send('adopt') },
@@ -355,9 +461,16 @@ ipcMain.handle('get-cursor', () => {
 
 ipcMain.on('quit', () => app.quit());
 
-app.whenReady().then(() => {
-  settings.load(app.getPath('userData'));
-  createWindow();
-});
+// One kitty at a time (Start with Windows plus a manual start would mean two overlays).
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => setHidden(false)); // starting it again shows the cats
+  app.whenReady().then(() => {
+    settings.load(app.getPath('userData'));
+    createWindow();
+    createTray();
+  });
+}
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => tabScanner.stop());

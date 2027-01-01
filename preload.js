@@ -14,6 +14,9 @@ contextBridge.exposeInMainWorld('kitty', {
   getNeeds: () => ipcRenderer.invoke('needs-get'), // older single-cat saves (read once)
   getCursor: () => ipcRenderer.invoke('get-cursor'),
   onChaseMode: (cb) => ipcRenderer.on('chase-mode', (e, on) => cb(on)),
+  onCatsVisible: (cb) => ipcRenderer.on('cats-visible', (e, on) => cb(on)),
+  onCatsPaused: (cb) => ipcRenderer.on('cats-paused', (e, on) => cb(on)),
+  setCatCount: (n) => ipcRenderer.send('cat-count', n),
   windowAction: (req) => ipcRenderer.invoke('window-act', req),
   scanTabs: (hwnd, manual) => ipcRenderer.invoke('tabs-scan', { hwnd, manual: !!manual }),
   tabAction: (req) => ipcRenderer.invoke('tabs-act', req),

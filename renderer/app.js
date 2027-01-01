@@ -10,6 +10,8 @@ const scratches = new Scratches();
 const bridge = window.kitty || null; // preload API (window.kitty)
 const household = new Household({ map: screenMap, world, scratches, api: bridge });
 const chase = new CursorChase(household, bridge);
+let catsVisible = true;   // tray: Hide / Show
+let chaseWanted = false;  // "Chase the cursor" as set in the menu (kept through a pause)
 
 function resize() {
   dpr = window.devicePixelRatio || 1;
@@ -47,7 +49,10 @@ if (bridge) {
     household.onWorldChanged();
   });
   bridge.onMischief((state) => household.setMischief(state));
-  bridge.onChaseMode((on) => chase.setMode(on));
+  bridge.onChaseMode((on) => { chaseWanted = on; if (!household.paused) chase.setMode(on); });
+  // Tray: Hide stops the whole loop (no CPU while hidden); Pause lets the cats nap.
+  if (bridge.onCatsVisible) bridge.onCatsVisible((on) => { catsVisible = on; if (!on) ctx.clearRect(0, 0, W, H); });
+  if (bridge.onCatsPaused) bridge.onCatsPaused((on) => { household.setPaused(on); if (on) chase.setMode(false); else chase.setMode(chaseWanted); });
   bridge.getMischief().then((state) => household.setMischief(state));
   bridge.getDisplays().then((displays) => {
     screenMap.setDisplays(displays);
@@ -161,12 +166,19 @@ if (bridge && bridge.onCatMenu) {
 
 // ---------- loop ----------
 let last = performance.now();
+let reportedCount = 0;
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
+  if (!catsVisible) { requestAnimationFrame(frame); return; }
   household.update(dt);
-  chase.update(dt);
+  if (!household.paused) chase.update(dt);
   scratches.update(dt);
+  // The tray needs the number of cats (for "Adopt a cat" and its tooltip).
+  if (bridge && bridge.setCatCount && household.members.length !== reportedCount) {
+    reportedCount = household.members.length;
+    bridge.setCatCount(reportedCount);
+  }
   ctx.clearRect(0, 0, W, H);
   scratches.draw(ctx);
   household.draw(ctx);

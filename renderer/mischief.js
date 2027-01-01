@@ -79,7 +79,7 @@ class Mischief {
 
   // kind: 'tab' | 'window'. manual = from the menu (skips the "user is idle" check).
   async play(kind, manual) {
-    if (!this.api || !this.on || this.busy) return;
+    if (!this.api || !this.on || this.busy || this.paused) return;
     const cat = this.cat;
     if (!manual && !cat.isFree()) return;
     // From the menu: let it finish a hop or climb first instead of ignoring the request.
@@ -155,7 +155,11 @@ class Mischief {
     return strip.filter((t) => !t.selected && !UNSAVED_HINT.test(t.name));
   }
 
+  // Paused from the tray: nothing gets touched, whatever game was running.
+  get paused() { return !!(this.cat.household && this.cat.household.paused); }
+
   act(scan, action, tab, dir) {
+    if (this.paused) return Promise.reject(new Error('paused'));
     if (scan.pretend || !this.canDo(scan, action)) return Promise.resolve({ ok: false, reason: 'pretend' });
     return this.api.tabAction({ action, hwnd: scan.hwnd, tab, dir });
   }
@@ -250,6 +254,7 @@ class Mischief {
     await this.cat.tabBat(Math.floor(rand(1, 3)), action === 'close');
     if (this.pretend) return 'smug';
     const cmd = action === 'maximize' && w.maximized ? 'restore' : action;
+    if (this.paused) throw new Error('paused');
     const res = await this.api.windowAction({ action: cmd, hwnd, manual });
     if (res.ok && action === 'close') this.cat.spawnAt('poof', btn.x + btn.w / 2, btn.y + btn.h / 2);
     return res.ok ? 'smug' : null;

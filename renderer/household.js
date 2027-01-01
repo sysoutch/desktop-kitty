@@ -14,6 +14,7 @@ const KITTEN_SCALE = 0.55;
 const HOUSEHOLD_SAVE_EVERY = 30;    // s
 const BOWL_PAIR_GAP = 160;          // px between the food and the water bowl
 const FIGHT_CLOUD_TIME = 2.6;       // s
+const CLIMB_STATES = ['climb', 'wallClimb']; // up a screen edge, window side or the screen
 const CLOUD_POP_APART = 34;         // px from the cloud's middle
 
 class Pantry {
@@ -66,6 +67,7 @@ class Household {
     this.saveIn = HOUSEHOLD_SAVE_EVERY;
     this.mischiefState = null;
     this.loaded = false;
+    this.paused = false;     // tray "Pause": everyone naps, no goals, mischief or hunger
   }
 
   get cats() { return this.members.map((m) => m.cat); }
@@ -125,8 +127,29 @@ class Household {
     const used = new Set(this.cats.map((c) => c.pal.name));
     const coat = COATS.find((c) => !used.has(c.name)) || COATS[Math.floor(Math.random() * COATS.length)];
     const m = this.add({ coat, near, hunger: 0.8, thirst: 0.8 });
+    if (m && this.paused) m.cat.setState('sleep');
     if (m) { m.cat.spawnAt('poof', m.cat.x, m.cat.y - 30); this.save(); }
     return m;
+  }
+
+  // Tray "Pause": stop whatever each cat is doing; free cats curl up for a nap.
+  setPaused(on) {
+    this.paused = !!on;
+    for (const m of this.members) {
+      m.cat.abortTab('paused');
+      m.cat.failAct('paused');
+      m.cat.stopChase();
+      m.needs.ask = null;
+      if (this.paused) {
+        // Up on a wall or screen edge: let go and drop down; it naps once it lands.
+        if (CLIMB_STATES.includes(m.cat.state)) { m.cat.climb = null; m.cat.letGoOfWall(); }
+        else if (m.cat.isFree()) m.cat.setState('sleep');
+      }
+      else {
+        if (m.cat.state === 'sleep') m.cat.goIdle();
+        m.brain.rest = rand(2, 6); // stretch a moment before picking a goal
+      }
+    }
   }
 
   setMischief(state) {
@@ -261,6 +284,11 @@ class Household {
     this.updateClouds(dt);
     for (const m of this.members) {
       m.cat.update(dt);
+      if (this.paused) {
+        // Napping: clicks still get a reaction, then it curls up again. No hunger either.
+        if (m.cat.isFree() || m.cat.state === 'sit') m.cat.setState('sleep');
+        continue;
+      }
       m.mischief.update(dt);
       m.needs.update(dt);
       m.brain.update(dt);

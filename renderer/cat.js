@@ -1168,6 +1168,22 @@ class Cat {
     }, sec);
   }
 
+  // Already hanging on the screen: climb over to (x, y) and hang on there.
+  climbOnWallTo(x, y) {
+    if (this.state !== 'wallClimb' || !this.wall) return Promise.reject(new Error('not on the wall'));
+    return this.runAct(['wallClimb'], () => {
+      const w = this.wall, d = w.d;
+      w.binReach = null;
+      w.reachAim = null;
+      w.pause = 0;
+      w.dur = Infinity;
+      w.goal = {
+        x: clamp(x, d.workX + 30, d.workX + d.workWidth - 30),
+        y: clamp(y, d.workY + 70, d.workY + d.workHeight - 30),
+      };
+    });
+  }
+
   stopReaching() {
     const w = this.wall;
     if (!w) return;

@@ -4,6 +4,7 @@ const tracker = require('./windowTracker');
 const tabScanner = require('./tabs/tabScanner');
 const settings = require('./settings');
 const recycleBin = require('./desktop/recycleBin');
+const desktopIcons = require('./desktop/desktopIcons');
 
 // Same data folder for `npm start` and the installed app (the packaged build would use
 // its product name, "Desktop Kitty", and start without your cats).
@@ -38,7 +39,7 @@ const MISCHIEF_LEVELS = [
   { id: 'off', label: 'Off', allows: [] },
   { id: 'pretend', label: 'Just pretend (nothing really happens)', allows: [] },
   { id: 'gentle', label: 'Gentle: switches tabs', allows: ['select'] },
-  { id: 'playful', label: 'Playful: + reorders tabs, minimizes and maximizes', allows: ['move', 'minimize', 'maximize', 'restore'] },
+  { id: 'playful', label: 'Playful: + reorders tabs and desktop icons, minimizes and maximizes', allows: ['move', 'minimize', 'maximize', 'restore', 'icons'] },
   { id: 'chaos', label: 'Chaos: + closes tabs', allows: ['close'] },
   { id: 'yolo', label: 'YOLO: + closes windows', allows: ['closeWindow'] },
 ];
@@ -151,7 +152,8 @@ function createWindow() {
     if (win && !win.isDestroyed()) win.setAlwaysOnTop(true, 'screen-saver');
   }, 4000);
 
-  win.on('closed', () => { win = null; stopTracking(); tabScanner.stop(); });
+  win.on('closed', () => { console.log('[main] overlay window closed'); win = null; stopTracking(); tabScanner.stop(); });
+  win.webContents.on('render-process-gone', (e, d) => console.log('[main] renderer gone:', d.reason, d.exitCode));
 }
 
 // Win32 reports physical pixels; the overlay works in DIPs relative to its own origin.
@@ -320,6 +322,55 @@ ipcMain.handle('bin-eat', () => {
   catch (e) { return { ok: false, reason: e.message }; }
 });
 
+// ---------- desktop icons ----------
+// Cats bat, carry and swap desktop icons (Playful and up; "Just pretend" only bats).
+// Where each icon lived before a cat first moved it is kept in settings so the menu can
+// put them all back.
+const iconHome = () => settings.get('iconHome') || {};
+
+function toScreenPoint(p) {
+  return screen.dipToScreenPoint({ x: p.x + overlayBounds.x, y: p.y + overlayBounds.y });
+}
+
+ipcMain.handle('icons-get', () => {
+  const level = settings.get('mischief');
+  if (level === 'off') return { ok: false, reason: 'off' };
+  const st = desktopIcons.state();
+  if (!st) return { ok: false, reason: 'no icons' };
+  return {
+    ok: true,
+    canMove: modeAllows('icons') && !st.autoArrange,
+    autoArrange: st.autoArrange,
+    icons: st.icons.map((i) => ({ name: i.name, ...toLocal(i.rect) })),
+  };
+});
+
+// { name, x, y, final }: the picture's top-left in overlay coords. Returns its new rect.
+ipcMain.handle('icons-move', (e, { name, x, y, final }) => {
+  if (!modeAllows('icons')) return { ok: false, reason: 'not allowed' };
+  const p = toScreenPoint({ x, y });
+  const d = screen.getDisplayNearestPoint(screen.screenToDipPoint(p));
+  const area = screen.dipToScreenRect(null, d.workArea);
+  const home = { ...iconHome() }; // a copy: compared with the saved one below
+  const before = Object.keys(home).length;
+  const r = desktopIcons.move(name, p, !!final, area, home);
+  if (Object.keys(home).length !== before) { settings.set('iconHome', home); refreshTray(); }
+  if (!r) return { ok: false, reason: 'could not move' };
+  if (final) console.log('[icons] put down', name, 'at', r.x, r.y);
+  return { ok: true, ...toLocal(r) };
+});
+
+function restoreIcons() {
+  const n = desktopIcons.restore(iconHome());
+  console.log('[icons] put back', n);
+  settings.set('iconHome', {});
+  refreshTray();
+}
+
+function restoreIconsItem() {
+  return { label: 'Put the desktop icons back', enabled: Object.keys(iconHome()).length > 0, click: restoreIcons };
+}
+
 // ---------- tray ----------
 // Start with Windows: the dev build starts electron.exe with the app folder as argument.
 // `name` is what Windows shows under Startup apps (default would be "electron.app.Electron").
@@ -365,6 +416,7 @@ function trayMenu() {
     chaseItem(),
     mischiefItem(),
     binItem(),
+    restoreIconsItem(),
     {
       label: catCount >= MAX_CATS ? `Adopt a cat (${MAX_CATS} is the limit)` : 'Adopt a cat',
       enabled: catCount < MAX_CATS,
@@ -373,7 +425,7 @@ function trayMenu() {
     { type: 'separator' },
     { label: 'Start with Windows', type: 'checkbox', checked: autostartOn(), click: (item) => setAutostart(item.checked) },
     { type: 'separator' },
-    { label: 'Quit Desktop Kitty', click: () => app.quit() },
+    { label: 'Quit Desktop Kitty', click: () => quitBecause('tray menu') },
   ]);
 }
 
@@ -393,6 +445,12 @@ function createTray() {
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png')));
   tray.on('click', () => setHidden(!catsHidden)); // left click: show / hide
   refreshTray();
+}
+
+// Every way out says why in the log (helps when the app seems to vanish).
+function quitBecause(why) {
+  console.log('[main] quitting:', why);
+  app.quit();
 }
 
 ipcMain.on('cat-count', (e, n) => { catCount = n; refreshTray(); });
@@ -435,16 +493,18 @@ ipcMain.on('show-cat-menu', (e, payload) => {
         { type: 'separator' },
         { label: 'Play with a tab!', enabled: playing, click: send('playTab') },
         { label: 'Play with this window!', enabled: playing, click: send('playWindow') },
+        { label: 'Play with a desktop icon!', enabled: playing, click: send('playIcons') },
       ],
     },
     mischiefItem(),
     binItem(),
     { label: 'Clean up the scratches', click: send('clearScratches') },
+    restoreIconsItem(),
     { type: 'separator' },
     { label: 'Adopt another cat', enabled: info.canAdopt !== false, click: send('adopt') },
     { label: info.kitten ? 'Send this kitten away' : 'Send this cat away', enabled: (info.cats || 1) > 1, click: send('sendAway') },
     { type: 'separator' },
-    { label: 'Quit', click: () => app.quit() },
+    { label: 'Quit', click: () => quitBecause('cat menu') },
   ]);
   menu.popup({
     window: win,
@@ -532,7 +592,7 @@ ipcMain.handle('get-cursor', () => {
   return { x: p.x - overlayBounds.x, y: p.y - overlayBounds.y };
 });
 
-ipcMain.on('quit', () => app.quit());
+ipcMain.on('quit', () => quitBecause('renderer asked'));
 
 // One kitty at a time (Start with Windows plus a manual start would mean two overlays).
 if (!app.requestSingleInstanceLock()) {
@@ -545,5 +605,5 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
   });
 }
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => quitBecause('window closed'));
 app.on('before-quit', () => tabScanner.stop());

@@ -22,5 +22,7 @@ contextBridge.exposeInMainWorld('kitty', {
   tabAction: (req) => ipcRenderer.invoke('tabs-act', req),
   binInfo: () => ipcRenderer.invoke('bin-info'),
   binEat: () => ipcRenderer.invoke('bin-eat'),
+  iconsGet: () => ipcRenderer.invoke('icons-get'),
+  iconsMove: (req) => ipcRenderer.invoke('icons-move', req),
   quit: () => ipcRenderer.send('quit'),
 });

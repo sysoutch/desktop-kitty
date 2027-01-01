@@ -24,6 +24,16 @@ const RAID_HANG = { x: 48, y: 44 };    // where the cat hangs, from that spot (p
 const RAID_REACH_TIME = 1.4;           // s of pawing around in the bin
 const RAID_CLIMB_TRIES = 3;            // climbs before a slippery screen wins
 const LAND_WAIT = 6;                   // s to wait for a drop to finish
+// Desktop icon games (deskIcons.js), part of the mischief level ("Playful" moves them).
+const ICON_PLAY = 1.2;
+const ICON_COOLDOWN = [60, 150];       // s between icon games
+const ICON_COOLDOWN_ANGRY = [25, 50];
+const ICON_GAMES = { bat: 0.45, carry: 0.35, swap: 0.2 };
+const ICON_AIM = { x: 0.5, y: 0.45 };  // paw at the middle of the picture
+const ICON_SWATS = [1, 3];
+const ICON_SWAT_TIME = 0.5;            // s of pawing before a swat lands
+const ICON_GRAB_TIME = 0.7;
+const ICON_BAT_DIST = [90, 170];       // px a swat knocks an icon
 
 // Base weights; goalWeights() adjusts them for mood, needs and what is possible.
 const GOALS = {
@@ -33,6 +43,7 @@ const GOALS = {
   scratch: 0.7,    // sharpen its claws on the screen
   watch: 1,        // sit and watch the cursor
   mischief: 1.4,   // go play with tabs / window buttons (if allowed)
+  icons: 0,        // bat, carry or swap desktop icons (when some are in sight)
   climbEdge: 0.5,  // climb a screen edge or window side for fun
   beg: 0,          // hungry or thirsty and no bowl: follow you around and meow
   raid: 0,         // hungry and no food: climb to the desktop Recycle Bin and eat a file
@@ -53,6 +64,7 @@ const GOAL_LABELS = {
   scratch: 'sharpening its claws',
   watch: 'watching your cursor',
   mischief: 'up to mischief',
+  icons: 'playing with your desktop icons',
   climbEdge: 'climbing for fun',
   beg: 'begging for food',
   raid: 'raiding the Recycle Bin',
@@ -76,6 +88,7 @@ class Brain {
     this.energy = 1;
     this.lastGoal = null;
     this.mischiefIn = rand(...MISCHIEF_COOLDOWN) * 0.5;
+    this.iconsIn = rand(...ICON_COOLDOWN) * 0.4;
     this.onGoal = null;        // callback(label) when the goal changes (menu status)
     this.wanted = null;        // a goal asked for from the menu, started as soon as it can
     cat.brain = this;
@@ -97,6 +110,7 @@ class Brain {
     if (cat.state === 'sleep') this.energy = Math.min(1, this.energy + dt / 90);
     else this.energy = Math.max(0, this.energy - dt / (ENERGY_HOURS * 3600));
     if (this.mischiefIn > 0) this.mischiefIn -= dt * (cat.angry ? 4 : 1);
+    if (this.iconsIn > 0) this.iconsIn -= dt;
     if (this.goal || this.heldBy) return;
     // Only start something when nothing else has the cat.
     const calm = cat.state === 'idle' || cat.state === 'sit' || cat.state === 'walk';
@@ -128,6 +142,8 @@ class Brain {
     if (cat.angry) { w.scratch *= 4; w.mischief *= 3; w.nap *= 0.2; }
     const m = this.mischief;
     if (!m.on || !m.autoPlay || this.mischiefIn > 0) w.mischief = 0;
+    const desk = this.household && this.household.icons;
+    if (m.on && m.autoPlay && this.iconsIn <= 0 && desk && desk.reachable().length) w.icons = ICON_PLAY * (cat.angry ? 2 : 1);
     if (this.needs.asking && !this.needs.bowls.some((b) => b.amount > 0)) w.beg = cat.angry ? 5 : 2.5;
     const bin = this.household && this.household.bin;
     const noFood = !this.needs.bowls.some((b) => b.kind === 'food' && b.amount > 0);
@@ -268,26 +284,7 @@ class Brain {
     // Busy getting food: no meowing for a bowl on the way (a meow would stop the climb).
     this.needs.busy = true;
     try {
-      const k = cat.scale;
-      const aim = { x: icon.x + icon.width * RAID_AIM.x, y: icon.y + icon.height * RAID_AIM.y };
-      const d = this.map.displayAt(aim.x, aim.y);
-      // Hang beside it, on the side with room (right of it unless it's at the right edge).
-      const side = aim.x + (RAID_HANG.x + 40) * k > d.workX + d.workWidth ? -1 : 1;
-      const hang = { x: aim.x + side * RAID_HANG.x * k, y: aim.y + RAID_HANG.y * k };
-      if (this.map.displayAt(cat.x, cat.y - 4) !== d) await this.toDisplay(d, hang.x);
-      // Up the screen to it. Slipped off on the way? It's hungry: dust off, try again.
-      for (let tries = 1; ; tries++) {
-        await this.stroll(clamp(hang.x, cat.ground.x0 + 16, cat.ground.x1 - 16));
-        try {
-          await cat.climbTo(hang.x, hang.y);
-          await this.hang(rand(0.3, 0.6));
-          break;
-        } catch (e) {
-          if (cat.state !== 'fall' || tries >= RAID_CLIMB_TRIES) throw e;
-          await this.landed();
-          await cat.idleFor(rand(0.8, 1.6));
-        }
-      }
+      const { aim } = await this.climbBeside(icon, RAID_AIM);
       // Paw around in there; main picks the item meanwhile (and deletes it, if real).
       const eating = this.household.api.binEat();
       await cat.reachInto(aim.x, aim.y, RAID_REACH_TIME);
@@ -317,6 +314,159 @@ class Brain {
       for (const s of bin.snacks.filter((o) => o.cat === cat)) bin.remove(s);
       bin.refresh();
     }
+  }
+
+  // Where to hang beside a desktop icon (rect, overlay coords) to paw at it: aim = the spot
+  // in the icon the paw goes for (aimFrac of its box), side = which side of it the cat is.
+  spotBeside(rect, aimFrac = RAID_AIM) {
+    const k = this.cat.scale;
+    const aim = { x: rect.x + rect.width * aimFrac.x, y: rect.y + rect.height * aimFrac.y };
+    const d = this.map.displayAt(aim.x, aim.y);
+    // Right of it, unless it's at the right edge of its monitor.
+    const side = aim.x + (RAID_HANG.x + 40) * k > d.workX + d.workWidth ? -1 : 1;
+    return { aim, d, side, hang: { x: aim.x + side * RAID_HANG.x * k, y: aim.y + RAID_HANG.y * k } };
+  }
+
+  // Go up the screen to hang beside a desktop icon. Slipped off on the way? Dust off and
+  // try again (a few times).
+  async climbBeside(rect, aimFrac) {
+    const cat = this.cat;
+    const spot = this.spotBeside(rect, aimFrac);
+    if (this.map.displayAt(cat.x, cat.y - 4) !== spot.d) await this.toDisplay(spot.d, spot.hang.x);
+    for (let tries = 1; ; tries++) {
+      await this.stroll(clamp(spot.hang.x, cat.ground.x0 + 16, cat.ground.x1 - 16));
+      try {
+        await cat.climbTo(spot.hang.x, spot.hang.y);
+        await this.hang(rand(0.3, 0.6));
+        return spot;
+      } catch (e) {
+        if (cat.state !== 'fall' || tries >= RAID_CLIMB_TRIES) throw e;
+        await this.landed();
+        await cat.idleFor(rand(0.8, 1.6));
+      }
+    }
+  }
+
+  // ---------- desktop icons (deskIcons.js; the moves happen in main) ----------
+  // Climb to an icon and bat it aside, carry it off, or swap it with another one.
+  async icons() {
+    const cat = this.cat;
+    const desk = this.household && this.household.icons;
+    this.iconsIn = rand(...(cat.angry ? ICON_COOLDOWN_ANGRY : ICON_COOLDOWN));
+    if (!desk) return;
+    await desk.refresh();
+    const list = desk.reachable();
+    if (!list.length) { cat.moodFace = { kind: 'curious', t: 0 }; return; }
+    // Rather one nearby (same monitor, not far away).
+    list.sort((a, b) => Math.hypot(a.x - cat.x, a.y - cat.y) - Math.hypot(b.x - cat.x, b.y - cat.y));
+    const icon = pickOne(list.slice(0, 3));
+    let kind = desk.canMove ? weighted(ICON_GAMES) : 'bat'; // "pretend": only pawing
+    const partner = list.find((o) => o !== icon && this.map.displayAt(o.x, o.y) === this.map.displayAt(icon.x, icon.y));
+    if (kind === 'swap' && !partner) kind = 'carry';
+    desk.playing.add(icon.name);
+    if (kind === 'swap') desk.playing.add(partner.name);
+    try {
+      const spot = await this.climbBeside(icon, ICON_AIM);
+      if (kind === 'bat') await this.batIcon(icon, spot);
+      else if (kind === 'carry') await this.carryIcon(icon, spot);
+      else await this.swapIcons(icon, partner, spot);
+    } finally {
+      // Interrupted while carrying one (slipped, picked up, paused)? Put it down there.
+      const dropped = await desk.stopCarry();
+      if (dropped) await desk.moveTo(dropped.name, dropped.x, dropped.y, true);
+      cat.stopReaching();
+      desk.playing.delete(icon.name);
+      if (partner) desk.playing.delete(partner.name);
+      desk.refresh();
+    }
+  }
+
+  // A few swats, each knocking it a bit further; the cat climbs after it between swats.
+  async batIcon(icon, spot) {
+    const cat = this.cat, desk = this.household.icons;
+    let rect = icon;
+    const swats = Math.round(rand(...ICON_SWATS));
+    for (let i = 0; i < swats; i++) {
+      const aim = { x: rect.x + rect.width * ICON_AIM.x, y: rect.y + rect.height * ICON_AIM.y };
+      await cat.reachInto(aim.x, aim.y, ICON_SWAT_TIME);
+      cat.spawnAt('tap', aim.x, aim.y);
+      if (!desk.canMove) continue;
+      rect = await desk.slide(rect, this.batTarget(rect, spot.d));
+      if (i < swats - 1) {
+        const next = this.spotBeside(rect, ICON_AIM);
+        await cat.climbOnWallTo(next.hang.x, next.hang.y);
+      }
+    }
+    cat.stopReaching();
+    await wait(300);
+    cat.letGoOfWall();
+    await this.landed();
+    cat.smugTime = 1.5;
+  }
+
+  // Away from the cat if there's room that way, else up or down its column. Always stays
+  // on its own monitor.
+  batTarget(rect, d) {
+    const cat = this.cat;
+    const dist = rand(...ICON_BAT_DIST);
+    const dir = rect.x + rect.width / 2 < cat.x ? -1 : 1;
+    const room = dir < 0 ? rect.x - d.workX : d.workX + d.workWidth - (rect.x + rect.width);
+    let to;
+    if (room >= dist * 0.7) to = { x: rect.x + dir * dist, y: rect.y + rand(-30, 30) };
+    else {
+      const down = d.workY + d.workHeight - (rect.y + rect.height) > rect.y - d.workY;
+      to = { x: rect.x + rand(-20, 20), y: rect.y + (down ? 1 : -1) * dist };
+    }
+    return this.onDisplay(rect, to, d);
+  }
+
+  // Top-left `to` pulled inside monitor d's work area for an icon the size of rect.
+  onDisplay(rect, to, d) {
+    return {
+      x: clamp(to.x, d.workX, d.workX + d.workWidth - rect.width),
+      y: clamp(to.y, d.workY, d.workY + d.workHeight - rect.height),
+    };
+  }
+
+  // Grab it, let go of the screen and drop down with it, put it down where it landed.
+  async carryIcon(icon, spot) {
+    const cat = this.cat, desk = this.household.icons, k = cat.scale;
+    const aim = spot.aim;
+    await cat.reachInto(aim.x, aim.y, ICON_GRAB_TIME);
+    cat.stopReaching();
+    desk.startCarry(icon, cat, spot.side); // in the outer paw, away from the other icons
+    await wait(250);
+    cat.letGoOfWall();
+    await this.landed();
+    await wait(150);
+    const rect = (await desk.stopCarry()) || icon;
+    const to = this.onDisplay(rect, { x: cat.x + cat.facing * 40 * k - rect.width / 2, y: cat.ground.y - rect.height - 8 }, spot.d);
+    await desk.moveTo(icon.name, to.x, to.y, true);
+    cat.smugTime = 2;
+    cat.spawnParticle('heart');
+    await cat.sitFor(rand(1.5, 3));
+  }
+
+  // Reorder: carry one icon over to another, knock that one into the first one's old
+  // spot and put the first one down in its place.
+  async swapIcons(a, b, spot) {
+    const cat = this.cat, desk = this.household.icons;
+    const homeA = { x: a.x, y: a.y };
+    await cat.reachInto(spot.aim.x, spot.aim.y, ICON_GRAB_TIME);
+    cat.stopReaching();
+    const there = this.spotBeside(b, ICON_AIM);
+    desk.startCarry(a, cat, there.side);   // outer paw; the inner one swats b
+    await cat.climbOnWallTo(there.hang.x, there.hang.y);
+    await desk.stopCarry();          // holds it still while the other paw swats
+    await cat.reachInto(there.aim.x, there.aim.y, ICON_SWAT_TIME);
+    cat.spawnAt('tap', there.aim.x, there.aim.y);
+    await desk.slide(b, homeA);      // b into a's old spot (free now)...
+    await desk.moveTo(a.name, b.x, b.y, true); // ...and a where b was
+    cat.stopReaching();
+    await wait(300);
+    cat.letGoOfWall();
+    await this.landed();
+    cat.smugTime = 2;
   }
 
   // Wait for a drop (off the wall) to end on something solid.

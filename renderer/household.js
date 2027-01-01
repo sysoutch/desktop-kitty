@@ -62,6 +62,7 @@ class Household {
     this.members = [];       // { cat, mischief, needs, brain }
     this.pantry = new Pantry();
     this.bin = new BinSnacks(api, world); // Recycle Bin raids (binSnacks.js)
+    this.icons = new DeskIcons(api, world); // desktop icon games (deskIcons.js)
     this.bonds = {};         // "idA|idB" -> bond points
     this.lastKitten = 0;     // ms timestamp
     this.clouds = [];        // fight clouds { x, y, t, cats: [a, b] }
@@ -283,6 +284,7 @@ class Household {
   update(dt) {
     this.pantry.update(dt);
     this.bin.update(dt, !this.paused && this.members.some((m) => m.needs.hunger < ASK_BELOW));
+    this.icons.update(dt, !this.paused && this.mischiefState && this.mischiefState.level !== 'off');
     this.updateClouds(dt);
     for (const m of this.members) {
       m.cat.update(dt);
